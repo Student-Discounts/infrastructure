@@ -26,6 +26,7 @@ WEB = os.environ.get('WEB_URL', 'http://localhost:5173').rstrip('/')
 RUN_ID = uuid.uuid4().hex
 POLL_TIMEOUT = 60
 REQUEST_TIMEOUT = 10
+ROLLOUT_TIMEOUT = 240
 JWKS = '/.well-known/jwks.json'
 SUBMISSIONS = '/api/v1/submissions'
 MEDIA = '/api/v1/media-assets'
@@ -158,7 +159,7 @@ def new_user(name):
 def kubectl(*args):
     try:
         result = subprocess.run(['kubectl', '--context', 'sd-first', '-n', 'sd-first', *args],
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=POLL_TIMEOUT)
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=ROLLOUT_TIMEOUT + 5)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise SmokeError(f'kubectl {" ".join(args)}: {type(error).__name__}') from None
     require(result.returncode == 0, f'kubectl {" ".join(args)}: exit {result.returncode}')
@@ -172,7 +173,10 @@ def bootstrap_senior(account):
         # Accept a rerun only with the original credentials, before restarting Auth.
         login(account)
     kubectl('rollout', 'restart', 'deployment/auth')
-    kubectl('rollout', 'status', 'deployment/auth', f'--timeout={POLL_TIMEOUT}s')
+    kubectl('rollout', 'status', 'deployment/auth', f'--timeout={ROLLOUT_TIMEOUT}s')
+    eventually('Kong to reach the restarted Auth',
+               lambda timeout: request(JWKS, expected=(200, 502, 503, 504), timeout=timeout),
+               lambda response: response.status == 200)
     token = login(account)['accessToken']
     profile = request('/api/v1/me', token=token).json()
     require(profile.get('email') == account['email'].strip().lower()

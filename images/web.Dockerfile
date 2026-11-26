@@ -1,7 +1,7 @@
 FROM node:24-bookworm-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN npm ci --no-audit --no-fund --fetch-retries=1 --fetch-timeout=60000
 COPY index.html tsconfig.json vite.config.ts ./
 COPY src/ ./src/
 RUN VITE_API_BASE_URL='' npm run build

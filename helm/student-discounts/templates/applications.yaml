@@ -60,6 +60,8 @@ metadata:
   name: {{ $app.name }}
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: {{ $app.name }}
@@ -94,7 +96,7 @@ spec:
               containerPort: {{ $app.port }}
           env:
             - name: JAVA_TOOL_OPTIONS
-              value: -Xms32m -Xmx256m
+              value: -Xms32m -Xmx256m -XX:ActiveProcessorCount=2
             {{- if ne $app.name "search" }}
             - name: {{ $app.dbPrefix }}_DB_URL
               value: jdbc:postgresql://{{ $app.name }}-db:5432/{{ $app.name }}

@@ -41,7 +41,7 @@ startupProbe:
     port: {{ .port }}
   periodSeconds: 3
   timeoutSeconds: 5
-  failureThreshold: 80
+  failureThreshold: 160
 readinessProbe:
   httpGet:
     path: {{ .path }}

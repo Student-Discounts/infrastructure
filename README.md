@@ -19,7 +19,7 @@ use a different checkout, set `MODERATION_SOURCE` to its absolute path.
 Install a Java 25 JDK and put it on `PATH` or set `JAVA_HOME`. Install Gradle and
 Maven (the runner uses their binaries, not wrappers), Docker, Helm, kubectl,
 Minikube, Python 3, Git, jq, OpenSSL and curl 7.76 or newer. Start Docker before
-running the script and allocate at least 4 CPUs and 6 GiB for Minikube. Keep at
+running the script and allocate at least 8 CPUs and 8 GiB for Minikube. Keep at
 least 5 GiB free in Docker storage for app images and dependencies. Node is a
 Docker build stage; it does not need to be installed on the host. Keep local
 ports `18085` (temporary Schema Registry setup), `8000` (Kong) and `5173` (web)

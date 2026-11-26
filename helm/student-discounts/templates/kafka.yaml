@@ -97,7 +97,7 @@ metadata:
   name: kafka-topics-{{ .Release.Revision }}
 spec:
   backoffLimit: 1
-  activeDeadlineSeconds: 300
+  activeDeadlineSeconds: 600
   template:
     spec:
       enableServiceLinks: false
@@ -108,6 +108,8 @@ spec:
           env:
             - name: KAFKA_HEAP_OPTS
               value: -Xms32m -Xmx128m
+            - name: KAFKA_JVM_PERFORMANCE_OPTS
+              value: -XX:+UseSerialGC -XX:ActiveProcessorCount=2
           command:
             - /bin/bash
             - -ec

@@ -99,7 +99,7 @@ if ! has_moderation_sources "$moderation"; then
     has_moderation_sources "$moderation" || fail 'moderation origin/dev does not contain both Gradle services.'
 fi
 
-minikube start -p "$profile" --keep-context --driver=docker --cpus=4 --memory=6144
+minikube start -p "$profile" --keep-context --driver=docker --cpus=8 --memory=8192
 # Minikube and the host Docker builder share Docker Desktop's disk image.
 free_kib=$(minikube -p "$profile" ssh -- df -Pk /var/lib/docker | awk 'END { print $4 }')
 [[ "$free_kib" =~ ^[0-9]+$ ]] || fail 'Could not determine Minikube Docker disk space.'
@@ -154,7 +154,7 @@ build_image() {
     local app=$1 recipe=$2 context=$3 image
     image="sd-$app:$run_tag"
     docker build -f "$recipe" -t "$image" "$context"
-    minikube -p "$profile" image load "$image"
+    docker save "$image" | docker exec -i "$profile" docker load
 }
 
 build_spring_image() {
@@ -193,8 +193,22 @@ values=(
     --set-file "geoNoMatch=$geo/geo-no-match.json"
 )
 helm lint "$chart" "${values[@]}"
+# Pull dependencies through the host Docker daemon. The Minikube node may not
+# have Docker Desktop's proxy settings or cached registry layers.
+dependency_images=$(helm template "$release" "$chart" -n "$namespace" "${values[@]}" |
+    awk '$1 == "image:" { gsub(/"/, "", $2); if ($2 !~ /^sd-/) print $2 }' |
+    sort -u)
+while IFS= read -r image; do
+    if docker exec "$profile" docker image inspect "$image" >/dev/null 2>&1; then
+        continue
+    fi
+    if ! docker image inspect "$image" >/dev/null 2>&1; then
+        docker pull "$image"
+    fi
+    docker save "$image" | docker exec -i "$profile" docker load
+done <<< "$dependency_images"
 helm upgrade --install "$release" "$chart" "${values[@]}" \
-    --kube-context "$profile" -n "$namespace" --create-namespace --wait --wait-for-jobs --timeout 6m
+    --kube-context "$profile" -n "$namespace" --create-namespace --wait --wait-for-jobs --timeout 12m
 
 registry="http://127.0.0.1:$registry_port"
 forward_log="$work/schema-registry-port-forward.log"
