@@ -1,0 +1,5 @@
+apiVersion: v2
+name: student-discounts
+description: Local Student Discounts integration deployment for Minikube
+version: 0.1.0
+type: application

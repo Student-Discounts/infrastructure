@@ -1,0 +1,88 @@
+{{- $kongConfig := required "kongConfig must contain the real Kong configuration" .Values.kongConfig -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-config
+data:
+  kong.yml: |-
+    {{- $kongConfig | nindent 4 }}
+---
+{{ include "sd.service" (dict "name" "gateway" "port" 8000 "portName" "proxy") }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: gateway
+  template:
+    metadata:
+      labels:
+        app: gateway
+      annotations:
+        checksum/config: {{ $kongConfig | sha256sum | quote }}
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: kong
+          image: kong:3.9.4
+          ports:
+            - name: proxy
+              containerPort: 8000
+            - name: status
+              containerPort: 8100
+          env:
+            - name: KONG_DATABASE
+              value: "off"
+            - name: KONG_DECLARATIVE_CONFIG
+              value: /kong/kong.yml
+            - name: KONG_PROXY_LISTEN
+              value: 0.0.0.0:8000
+            - name: KONG_ADMIN_LISTEN
+              value: "off"
+            - name: KONG_STATUS_LISTEN
+              value: 0.0.0.0:8100
+            - name: KONG_PROXY_ACCESS_LOG
+              value: /dev/stdout
+            - name: KONG_PROXY_ERROR_LOG
+              value: /dev/stderr
+            - name: KONG_HEADERS
+              value: "off"
+          volumeMounts:
+            - name: config
+              mountPath: /kong
+              readOnly: true
+          {{- include "sd.httpProbes" (dict "path" "/status/ready" "port" "status") | nindent 10 }}
+      volumes:
+        - name: config
+          configMap:
+            name: gateway-config
+---
+{{ include "sd.service" (dict "name" "web" "port" 8080 "portName" "http") }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: web
+          image: {{ printf "sd-web:%s" .Values.imageTag | quote }}
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8080
+          {{- include "sd.httpProbes" (dict "path" "/" "port" "http") | nindent 10 }}

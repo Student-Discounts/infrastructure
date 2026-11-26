@@ -1,0 +1,122 @@
+{{- $image := "apache/kafka:4.1.0" -}}
+{{ include "sd.service" (dict "name" "kafka" "port" 29092 "portName" "broker") }}
+---
+{{ include "sd.pvc" (dict "name" "kafka" "size" "2Gi") }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kafka
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: kafka
+  template:
+    metadata:
+      labels:
+        app: kafka
+    spec:
+      enableServiceLinks: false
+      initContainers:
+        - name: own-log-directory
+          image: {{ $image }}
+          securityContext:
+            runAsUser: 0
+          command: ["chown", "1000:1000", "/var/lib/kafka/data"]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/kafka/data
+      containers:
+        - name: kafka
+          image: {{ $image }}
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+          ports:
+            - name: broker
+              containerPort: 29092
+            - name: controller
+              containerPort: 29093
+          env:
+            - name: CLUSTER_ID
+              value: c3VibWlzc2lvbi1sb2NhbA
+            - name: KAFKA_NODE_ID
+              value: "1"
+            - name: KAFKA_PROCESS_ROLES
+              value: broker,controller
+            - name: KAFKA_LISTENERS
+              value: INTERNAL://:29092,CONTROLLER://:29093
+            - name: KAFKA_ADVERTISED_LISTENERS
+              value: INTERNAL://kafka:29092
+            - name: KAFKA_LISTENER_SECURITY_PROTOCOL_MAP
+              value: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+            - name: KAFKA_INTER_BROKER_LISTENER_NAME
+              value: INTERNAL
+            - name: KAFKA_CONTROLLER_LISTENER_NAMES
+              value: CONTROLLER
+            - name: KAFKA_CONTROLLER_QUORUM_VOTERS
+              # The only controller is in this pod and must not depend on Service readiness.
+              value: 1@127.0.0.1:29093
+            - name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR
+              value: "1"
+            - name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR
+              value: "1"
+            - name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR
+              value: "1"
+            - name: KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS
+              value: "0"
+            - name: KAFKA_AUTO_CREATE_TOPICS_ENABLE
+              value: "false"
+            - name: KAFKA_LOG_DIRS
+              value: /var/lib/kafka/data
+            - name: KAFKA_HEAP_OPTS
+              value: -Xms256m -Xmx512m
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/kafka/data
+          startupProbe:
+            tcpSocket:
+              port: broker
+            periodSeconds: 3
+            failureThreshold: 80
+          readinessProbe:
+            tcpSocket:
+              port: broker
+            periodSeconds: 5
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: kafka
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kafka-topics-{{ .Release.Revision }}
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 300
+  template:
+    spec:
+      enableServiceLinks: false
+      restartPolicy: Never
+      containers:
+        - name: kafka-topics
+          image: {{ $image }}
+          env:
+            - name: KAFKA_HEAP_OPTS
+              value: -Xms32m -Xmx128m
+          command:
+            - /bin/bash
+            - -ec
+            - |
+              topics() { /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 "$@"; }
+              until topics --list >/dev/null 2>&1; do sleep 3; done
+              for topic in submission.events.v1 submission.workflow.v1 submission.workflow.v1.DLT \
+                catalog.publication.metadata.v1 catalog.search.events moderation.events.v1 moderation.consumer.v1.DLT; do
+                topics --create --if-not-exists --partitions 1 --replication-factor 1 --topic "$topic"
+              done
+              topics --create --if-not-exists --partitions 1 --replication-factor 1 --topic _schemas \
+                --config cleanup.policy=compact

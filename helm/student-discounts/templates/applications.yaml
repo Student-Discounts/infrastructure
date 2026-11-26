@@ -1,0 +1,130 @@
+{{- $imageTag := required "imageTag is required" .Values.imageTag -}}
+{{- $seniorEmail := required "seniorEmail is required" .Values.seniorEmail -}}
+{{- $issuer := "http://localhost:8000" -}}
+{{- $jwks := "http://auth:8080/.well-known/jwks.json" -}}
+{{- $registry := "http://schema-registry:8081" -}}
+{{- $readiness := "/actuator/health/readiness" -}}
+{{- $apps := list
+  (dict "name" "auth" "port" 8080 "path" "/.well-known/jwks.json" "dbPrefix" "SD_AUTH" "env" (dict
+    "SD_AUTH_ISSUER" $issuer
+    "SD_AUTH_CORS_ORIGINS" "http://localhost:5173"
+    "SD_AUTH_SENIOR_MODERATORS" $seniorEmail
+    "SD_AUTH_API_DOCS_ENABLED" "false"
+    "SPRING_APPLICATION_JSON" `{"sd":{"auth":{"jwt":{"private-key":"file:/run/sd-auth/private.pem","public-key":"file:/run/sd-auth/public.pem"}}}}`))
+  (dict "name" "submission" "port" 8081 "path" $readiness "dbPrefix" "SD_SUBMISSION" "env" (dict
+    "SD_SUBMISSION_KAFKA_BOOTSTRAP_SERVERS" "kafka:29092"
+    "SD_SUBMISSION_AUTH_ISSUER" $issuer
+    "SD_SUBMISSION_AUTH_JWK_SET_URI" $jwks
+    "SD_SUBMISSION_CATALOG_BASE_URL" "http://catalog:8084"
+    "SD_SUBMISSION_MEDIA_BASE_URL" "http://media:8083"
+    "SD_SUBMISSION_GEO_BASE_URL" "http://geo-fixture:8080"
+    "SD_SUBMISSION_CORS_ALLOWED_ORIGINS" "http://localhost:5173")
+    "secrets" (dict "SD_SUBMISSION_MEDIA_SERVICE_TOKEN" "media-token"))
+  (dict "name" "moderation" "port" 8082 "path" $readiness "dbPrefix" "SD_MODERATION" "env" (dict
+    "SD_MODERATION_KAFKA_BOOTSTRAP_SERVERS" "kafka:29092"
+    "SD_MODERATION_AUTH_ISSUER" $issuer
+    "SD_MODERATION_AUTH_JWK_SET_URI" $jwks))
+  (dict "name" "media" "port" 8083 "path" $readiness "dbPrefix" "SD_MEDIA" "env" (dict
+    "SD_MEDIA_KAFKA_BOOTSTRAP_SERVERS" "kafka:29092"
+    "SD_MEDIA_AUTH_ISSUER" $issuer
+    "SD_MEDIA_AUTH_JWK_SET_URI" $jwks
+    "SD_MEDIA_S3_ENDPOINT" "http://s3:9000"
+    "SD_MEDIA_S3_BUCKET" "media-private"
+    "SD_MEDIA_S3_CREATE_BUCKET" "true") "secrets" (dict
+    "SD_MEDIA_SERVICE_TOKEN" "media-token"
+    "SD_MEDIA_S3_ACCESS_KEY" "s3-user"
+    "SD_MEDIA_S3_SECRET_KEY" "s3-password"))
+  (dict "name" "catalog" "port" 8084 "path" "/actuator/health" "dbPrefix" "CATALOG" "env" (dict
+    "CATALOG_BIND_ADDRESS" "0.0.0.0"
+    "CATALOG_PORT" "8084"
+    "CATALOG_KAFKA_BOOTSTRAP_SERVERS" "kafka:29092"
+    "CATALOG_SCHEMA_REGISTRY_URL" $registry
+    "CATALOG_SUBMISSION_ENABLED" "true"
+    "CATALOG_WORKFLOW_DELIVERY_ENABLED" "true"
+    "CATALOG_SEARCH_DELIVERY_ENABLED" "true"))
+  (dict "name" "search" "port" 8085 "path" "/actuator/health" "dbPrefix" "SEARCH" "env" (dict
+    "SERVER_PORT" "8085"
+    "SEARCH_DB_HOST" "search-db"
+    "SEARCH_DB_PORT" "5432"
+    "SEARCH_DB_NAME" "search"
+    "SEARCH_KAFKA_BOOTSTRAP_SERVERS" "kafka:29092"
+    "SEARCH_SCHEMA_REGISTRY_URL" $registry))
+-}}
+{{- range $app := $apps }}
+---
+{{ include "sd.service" (dict "name" $app.name "port" $app.port "portName" "http") }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $app.name }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: {{ $app.name }}
+  template:
+    metadata:
+      labels:
+        app: {{ $app.name }}
+    spec:
+      enableServiceLinks: false
+      initContainers:
+        - name: wait-for-db
+          image: postgres:17-bookworm
+          command:
+            - sh
+            - -ec
+            - until pg_isready -h {{ $app.name }}-db -U {{ $app.name }} -d {{ $app.name }} -t 2; do sleep 2; done
+        {{- if eq $app.name "media" }}
+        - name: wait-for-s3
+          image: postgres:17-bookworm
+          command:
+            - bash
+            - -ec
+            # The Service routes only to S3 pods that have passed the HTTP readiness probe.
+            - until timeout 3 bash -c 'exec 3<>/dev/tcp/s3/9000'; do sleep 2; done
+        {{- end }}
+      containers:
+        - name: {{ $app.name }}
+          image: {{ printf "sd-%s:%s" $app.name $imageTag | quote }}
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: {{ $app.port }}
+          env:
+            - name: JAVA_TOOL_OPTIONS
+              value: -Xms32m -Xmx256m
+            {{- if ne $app.name "search" }}
+            - name: {{ $app.dbPrefix }}_DB_URL
+              value: jdbc:postgresql://{{ $app.name }}-db:5432/{{ $app.name }}
+            {{- end }}
+            - name: {{ $app.dbPrefix }}_DB_USER
+              value: {{ $app.name }}
+            {{- include "sd.secretEnv" (dict "name" (printf "%s_DB_PASSWORD" $app.dbPrefix) "key" (printf "%s-db-password" $app.name)) | nindent 12 }}
+            {{- range $name, $value := $app.env }}
+            - name: {{ $name }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- range $name, $key := $app.secrets }}
+            {{- include "sd.secretEnv" (dict "name" $name "key" $key) | nindent 12 }}
+            {{- end }}
+          {{- if eq $app.name "auth" }}
+          volumeMounts:
+            - name: jwt
+              mountPath: /run/sd-auth
+              readOnly: true
+          {{- end }}
+          {{- include "sd.httpProbes" (dict "path" $app.path "port" "http") | nindent 10 }}
+      {{- if eq $app.name "auth" }}
+      volumes:
+        - name: jwt
+          secret:
+            secretName: sd-first-jwt
+            items:
+              - key: private.pem
+                path: private.pem
+              - key: public.pem
+                path: public.pem
+      {{- end }}
+{{- end }}

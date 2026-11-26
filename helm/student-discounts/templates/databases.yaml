@@ -1,0 +1,60 @@
+{{- define "sd.postgresProbe" -}}
+exec:
+  command:
+    - sh
+    - -ec
+    - pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+{{- end -}}
+
+{{- range $app := list "auth" "submission" "moderation" "media" "catalog" "search" }}
+{{- $name := printf "%s-db" $app }}
+---
+{{ include "sd.service" (dict "name" $name "port" 5432 "portName" "postgres") }}
+---
+{{ include "sd.pvc" (dict "name" $name "size" "1Gi") }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app: {{ $name }}
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: postgres
+          image: {{ ternary "postgis/postgis:17-3.5" "postgres:17-bookworm" (has $app (list "catalog" "search")) }}
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: {{ $app }}
+            - name: POSTGRES_USER
+              value: {{ $app }}
+            {{- include "sd.secretEnv" (dict "name" "POSTGRES_PASSWORD" "key" (printf "%s-db-password" $app)) | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+          startupProbe:
+            {{- include "sd.postgresProbe" . | nindent 12 }}
+            periodSeconds: 3
+            failureThreshold: 80
+          readinessProbe:
+            {{- include "sd.postgresProbe" . | nindent 12 }}
+            periodSeconds: 5
+            timeoutSeconds: 3
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ $name }}
+{{- end }}

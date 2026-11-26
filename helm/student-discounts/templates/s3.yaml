@@ -1,0 +1,39 @@
+{{ include "sd.service" (dict "name" "s3" "port" 9000 "portName" "http") }}
+---
+{{ include "sd.pvc" (dict "name" "s3" "size" "2Gi") }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: s3
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: s3
+  template:
+    metadata:
+      labels:
+        app: s3
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: s3
+          image: pgsty/silo:RELEASE.2026-11-12T00-00-00Z
+          args: ["server", "/data", "--console-address", ":9001"]
+          ports:
+            - name: http
+              containerPort: 9000
+          env:
+            {{- include "sd.secretEnv" (dict "name" "MINIO_ROOT_USER" "key" "s3-user") | nindent 12 }}
+            {{- include "sd.secretEnv" (dict "name" "MINIO_ROOT_PASSWORD" "key" "s3-password") | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          {{- include "sd.httpProbes" (dict "path" "/minio/health/live" "port" "http") | nindent 10 }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: s3

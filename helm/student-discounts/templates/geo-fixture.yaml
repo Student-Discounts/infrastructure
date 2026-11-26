@@ -1,0 +1,53 @@
+{{- $mappings := dict
+  "timezone-moscow.json" (required "geoTimezone must contain timezone-moscow.json" .Values.geoTimezone)
+  "geo-suggestions.json" (required "geoSuggestions must contain geo-suggestions.json" .Values.geoSuggestions)
+  "geo-no-match.json" (required "geoNoMatch must contain geo-no-match.json" .Values.geoNoMatch)
+-}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: geo-mappings
+data:
+  {{- range $file, $mapping := $mappings }}
+  {{ $file }}: |-
+    {{- $mapping | nindent 4 }}
+  {{- end }}
+---
+{{ include "sd.service" (dict "name" "geo-fixture" "port" 8080 "portName" "http") }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: geo-fixture
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: geo-fixture
+  template:
+    metadata:
+      labels:
+        app: geo-fixture
+      annotations:
+        checksum/config: {{ $mappings | toJson | sha256sum | quote }}
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: wiremock
+          image: wiremock/wiremock:3.13.1
+          args: ["--global-response-templating", "--disable-banner"]
+          env:
+            - name: JAVA_TOOL_OPTIONS
+              value: -Xms32m -Xmx128m
+          ports:
+            - name: http
+              containerPort: 8080
+          volumeMounts:
+            - name: mappings
+              mountPath: /home/wiremock/mappings
+              readOnly: true
+          {{- include "sd.httpProbes" (dict "path" "/__admin/health" "port" "http") | nindent 10 }}
+      volumes:
+        - name: mappings
+          configMap:
+            name: geo-mappings
