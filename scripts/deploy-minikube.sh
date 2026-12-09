@@ -11,17 +11,18 @@ if [[ -n "${JAVA_HOME:-}" ]]; then
     [[ -x "$JAVA_HOME/bin/javac" && -x "$JAVA_HOME/bin/java" ]] || fail 'JAVA_HOME must point to a JDK.'
     export PATH="$JAVA_HOME/bin:$PATH"
 fi
-for tool in docker helm kubectl minikube java javac gradle mvn python3 curl jq openssl git; do
+for tool in docker helm kubectl minikube java javac gradle mvn python3 curl jq yq openssl git; do
     command -v "$tool" >/dev/null || fail "Required command not found: $tool"
 done
 java_major=$(java -XshowSettings:properties -version 2>&1 | awk '$1 == "java.specification.version" { print $3 }')
 [[ "$java_major" == 25 ]] || fail "Java 25 is required (found ${java_major:-unknown}); set JAVA_HOME or PATH."
 docker info >/dev/null
+[[ "${SD_OBSERVABILITY:-0}" == 0 || "$SD_OBSERVABILITY" == 1 ]] || fail 'SD_OBSERVABILITY must be 0 or 1.'
 
 infra=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 workspace=$(dirname "$infra")
 chart="$infra/helm/student-discounts"
-profile=sd-first
+profile=${SD_MINIKUBE_PROFILE:-sd-first}
 namespace=sd-first
 release=sd-first
 kube=(kubectl --context "$profile" -n "$namespace")
@@ -57,35 +58,10 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# Keep route, plugin and CORS configuration intact; only replace the six known upstreams.
-awk '
-    BEGIN {
-        service[8080] = "auth"; service[8081] = "submission"; service[8082] = "moderation"
-        service[8083] = "media"; service[8084] = "catalog"; service[8085] = "search"
-    }
-    /^  - name: / { name = $3 }
-    /^    url: http:\/\/host[.]docker[.]internal:808[0-5][[:space:]]*$/ {
-        port = substr($2, length($2) - 3)
-        if (name == service[port]) {
-            sub(/http:\/\/host[.]docker[.]internal:/, "http://" name ":")
-            ++count[port]
-        }
-    }
-    !/^[[:space:]]*#/ && /host[.]docker[.]internal/ {
-        printf "Unresolved Kong upstream on line %d\n", NR > "/dev/stderr"
-        failed = 1
-    }
-    { print }
-    END {
-        for (port in service) {
-            if (count[port] != 1) {
-                printf "Expected one Kong upstream for %s:%s\n", service[port], port > "/dev/stderr"
-                failed = 1
-            }
-        }
-        exit failed
-    }
-' "$workspace/gateway/kong.yml" > "$work/kong.yml"
+otlp=
+if [[ ${SD_OBSERVABILITY:-0} == 1 ]]; then otlp=http://otel-collector.sd-first.svc:4318; fi
+bash "$workspace/gateway/scripts/render-config.sh" --target kubernetes --profile dev \
+    --otlp-endpoint "$otlp" --output "$work/kong.yml"
 
 has_moderation_sources() {
     [[ -f "$1/build.gradle" && -f "$1/moderation-service/build.gradle" && -f "$1/media-service/build.gradle" ]]
@@ -148,58 +124,45 @@ ensure_secret sd-first-secrets generate_credentials \
     catalog-db-password search-db-password s3-user s3-password media-token
 ensure_secret sd-first-jwt generate_jwt private.pem public.pem
 
-run_tag="$(date -u +%Y%m%d%H%M%S)-$(openssl rand -hex 4)"
-
-build_image() {
-    local app=$1 recipe=$2 context=$3 image
-    image="sd-$app:$run_tag"
-    docker build -f "$recipe" -t "$image" "$context"
-    docker save "$image" | docker exec -i "$profile" docker load
-}
-
-build_spring_image() {
-    local app=$1 jar=$2
-    [[ -f "$jar" ]] || fail "Build did not produce $jar"
-    cp "$jar" "$work/spring/app.jar"
-    build_image "$app" "$infra/images/spring.Dockerfile" "$work/spring"
-}
-
-mkdir "$work/spring" "$work/web"
-(cd "$workspace/auth" && mvn -DskipTests package)
-build_spring_image auth "$workspace/auth/target/sd-auth-0.0.1-SNAPSHOT.jar"
-(cd "$workspace/submission" && gradle bootJar)
-build_spring_image submission "$workspace/submission/build/libs/submission-service.jar"
-(cd "$moderation" && gradle :moderation-service:bootJar :media-service:bootJar)
-build_spring_image moderation "$moderation/moderation-service/build/libs/moderation-service.jar"
-build_spring_image media "$moderation/media-service/build/libs/media-service.jar"
-(cd "$workspace/catalog" && gradle bootJar)
-build_spring_image catalog "$workspace/catalog/build/libs/catalog-service.jar"
-(cd "$workspace/search" && gradle bootJar)
-build_spring_image search "$workspace/search/build/libs/search-service-0.0.1-SNAPSHOT.jar"
-
-cp "$workspace/web/"{package.json,package-lock.json,index.html,tsconfig.json,vite.config.ts} "$work/web/"
-cp -R "$workspace/web/src" "$work/web/"
-cp "$infra/images/nginx.conf" "$work/web/"
-build_image web "$infra/images/web.Dockerfile" "$work/web"
+MODERATION_SOURCE="$moderation" bash "$infra/scripts/build-images.sh" --minikube "$profile" --output "$work/images.yaml"
 
 geo="$workspace/submission/dev/stubs/mappings"
 printf '%s' "$SD_E2E_SENIOR_EMAIL" > "$work/senior-email"
 values=(
-    --set-string "imageTag=$run_tag"
+    -f "$chart/values-dev.yaml"
+    -f "$work/images.yaml"
     --set-file "seniorEmail=$work/senior-email"
     --set-file "kongConfig=$work/kong.yml"
     --set-file "geoTimezone=$geo/timezone-moscow.json"
     --set-file "geoSuggestions=$geo/geo-suggestions.json"
     --set-file "geoNoMatch=$geo/geo-no-match.json"
 )
+observability="$infra/helm/observability"
+telemetry_values=(-f "$observability/values-dev.yaml")
+if [[ -n "$otlp" ]]; then
+    values+=(--set telemetry.enabled=true)
+    helm lint "$observability" "${telemetry_values[@]}"
+fi
 helm lint "$chart" "${values[@]}"
 # Pull dependencies through the host Docker daemon. The Minikube node may not
 # have Docker Desktop's proxy settings or cached registry layers.
-dependency_images=$(helm template "$release" "$chart" -n "$namespace" "${values[@]}" |
-    awk '$1 == "image:" { gsub(/"/, "", $2); if ($2 !~ /^sd-/) print $2 }' |
-    sort -u)
+dependency_images=$(
+    {
+        helm template "$release" "$chart" -n "$namespace" "${values[@]}"
+        if [[ -n "$otlp" ]]; then
+            helm template sd-observability "$observability" -n "$namespace" "${telemetry_values[@]}"
+        fi
+    } | yq eval-all -r '.. | .image? | select(tag == "!!str")' - |
+        grep -vE '^(sd-|---$)' | sort -u
+)
 while IFS= read -r image; do
     if docker exec "$profile" docker image inspect "$image" >/dev/null 2>&1; then
+        continue
+    fi
+    # Docker's save/load does not retain repository digests; pull locked images
+    # by digest on the node so kubelet can match the exact manifest reference.
+    if [[ "$image" == *@sha256:* ]]; then
+        docker exec "$profile" docker pull "$image"
         continue
     fi
     if ! docker image inspect "$image" >/dev/null 2>&1; then
@@ -207,6 +170,10 @@ while IFS= read -r image; do
     fi
     docker save "$image" | docker exec -i "$profile" docker load
 done <<< "$dependency_images"
+if [[ -n "$otlp" ]]; then
+    helm upgrade --install sd-observability "$observability" "${telemetry_values[@]}" \
+        --kube-context "$profile" -n "$namespace" --wait --timeout 5m
+fi
 helm upgrade --install "$release" "$chart" "${values[@]}" \
     --kube-context "$profile" -n "$namespace" --create-namespace --wait --wait-for-jobs --timeout 12m
 

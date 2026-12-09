@@ -1,0 +1,231 @@
+{{- $prod := eq .Values.profile "prod" -}}
+{{- $appNamespace := include "sdobs.appNamespace" . -}}
+{{- $collector := "otel-collector" -}}
+{{- $metrics := dict "name" "metrics" "port" 8888 -}}
+{{- $http := dict "name" "http" -}}
+{{- $configs := dict
+  "otel-collector" (list (.Files.Get "files/config/collector.yaml"))
+  "prometheus" (list (.Files.Get "files/config/prometheus.yml") (.Files.Get "files/config/scrape-kubernetes.yml") (.Files.Get "files/rules/alerts.yml") .Values.profile $appNamespace)
+  "loki" (list (.Files.Get "files/config/loki.yaml") .Values.profile .Values.loki.s3)
+  "tempo" (list (.Files.Get "files/config/tempo.yaml") .Values.profile .Values.tempo.s3)
+  "grafana" (list (.Files.Get "files/config/datasources.yaml") (.Files.Get "files/config/dashboards.yaml"))
+  "blackbox" (list (.Files.Get "files/config/blackbox.yml"))
+  "alertmanager" (list (.Files.Get "files/config/alertmanager.yml"))
+-}}
+{{- $components := list
+  (dict "name" $collector "uid" 10001 "ports" (list (dict "name" "server" "port" 4318) (dict "name" "browser" "port" 4319) (dict "name" "syslog" "port" 5514 "protocol" "UDP") $metrics (dict "name" "health" "port" 13133)) "probePort" "health" "probePath" "/" "args" (list "--config=/etc/sd/collector.yaml") "config" true)
+  (dict "name" "prometheus" "uid" 65534 "ports" (list (merge (dict "port" 9090) $http)) "probePort" "http" "probePath" "/-/ready" "args" (list "--config.file=/etc/sd/prometheus.yml" "--storage.tsdb.path=/prometheus" "--web.enable-otlp-receiver" (printf "--storage.tsdb.retention.time=%s" .Values.prometheus.retentionTime) (printf "--storage.tsdb.retention.size=%s" .Values.prometheus.retentionSize)) "config" true "data" "/prometheus" "size" .Values.prometheus.storageSize "api" true)
+  (dict "name" "loki" "uid" 10001 "ports" (list (merge (dict "port" 3100) $http)) "probePort" "http" "probePath" "/ready" "args" (list "-config.file=/etc/sd/loki.yaml" "-config.expand-env=true") "config" true "data" "/data" "size" .Values.loki.scratchSize)
+  (dict "name" "tempo" "uid" 10001 "ports" (list (merge (dict "port" 3200) $http) (dict "name" "otlp" "port" 4318)) "probePort" "http" "probePath" "/ready" "args" (list "-config.file=/etc/sd/tempo.yaml" "-config.expand-env=true") "config" true "data" "/data" "size" .Values.tempo.scratchSize)
+  (dict "name" "grafana" "uid" 472 "ports" (list (merge (dict "port" 3000) $http)) "probePort" "http" "probePath" "/api/health" "data" "/var/lib/grafana" "size" "256Mi")
+  (dict "name" "blackbox" "uid" 65534 "ports" (list (merge (dict "port" 9115) $http)) "probePort" "http" "probePath" "/-/healthy" "args" (list "--config.file=/etc/sd/blackbox.yml") "config" true)
+  (dict "name" "kube-state-metrics" "uid" 65534 "ports" (list (merge (dict "port" 8080) $http)) "probePort" 8081 "probePath" "/readyz" "args" (list (printf "--namespaces=%s" (join "," (uniq (list $appNamespace .Release.Namespace)))) "--resources=deployments,statefulsets,pods,nodes,persistentvolumeclaims") "api" true)
+-}}
+{{- if $prod -}}
+  {{- $components = append $components (dict "name" "alertmanager" "uid" 65534 "ports" (list (merge (dict "port" 9093) $http)) "probePort" "http" "probePath" "/-/ready" "args" (list "--config.file=/etc/sd/alertmanager.yml" "--storage.path=/alertmanager" "--cluster.listen-address=") "config" true "data" "/alertmanager" "size" "128Mi") -}}
+{{- end -}}
+{{- range $component := $components }}
+{{- $name := $component.name }}
+{{- $ha := and $prod (eq $name $collector) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "sdobs.labels" $name | nindent 4 }}
+spec:
+  replicas: {{ ternary $.Values.collectorReplicas 1 (eq $name $collector) }}
+  strategy:
+    {{- if $ha }}
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+    {{- else }}
+    type: Recreate
+    {{- end }}
+  selector:
+    matchLabels:
+      {{- include "sdobs.labels" $name | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "sdobs.labels" $name | nindent 8 }}
+      {{- with index $configs $name }}
+      annotations:
+        checksum/config: {{ toJson . | sha256sum }}
+      {{- end }}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: {{ default false $component.api }}
+      {{- if $component.api }}
+      serviceAccountName: {{ $name }}
+      {{- end }}
+      {{- if $ha }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          minDomains: 2
+          labelSelector:
+            matchLabels:
+              {{- include "sdobs.labels" $name | nindent 14 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ $component.uid }}
+        runAsGroup: {{ $component.uid }}
+        fsGroup: {{ $component.uid }}
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: {{ $name }}
+          image: {{ index $.Values.images $name | quote }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          ports:
+            {{- include "sdobs.ports" $component.ports | nindent 12 }}
+          {{- with $component.args }}
+          args:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- if eq $name $collector }}
+          env:
+            - name: SD_OBSERVABILITY_PROFILE
+              value: {{ $.Values.profile | quote }}
+          {{- else if and $prod (or (eq $name "tempo") (eq $name "loki")) }}
+          env:
+            {{- include "sdobs.s3Env" (index $.Values $name).s3.secretName | nindent 12 }}
+          {{- else if eq $name "grafana" }}
+          env:
+            - {name: GF_AUTH_ANONYMOUS_ENABLED, value: 'false'}
+            - {name: GF_ANALYTICS_REPORTING_ENABLED, value: 'false'}
+            - {name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: 'false'}
+            - {name: GF_PLUGINS_PREINSTALL_DISABLED, value: 'true'}
+            - {name: GF_SECURITY_DISABLE_GRAVATAR, value: 'true'}
+            - {name: GF_USERS_ALLOW_SIGN_UP, value: 'false'}
+            {{- if $prod }}
+            - name: GF_SECURITY_ADMIN_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.grafana.adminSecret | quote }}
+                  key: admin-user
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.grafana.adminSecret | quote }}
+                  key: admin-password
+            {{- end }}
+          {{- end }}
+          resources:
+            {{- toYaml (index $.Values.resources $name) | nindent 12 }}
+          readinessProbe:
+            httpGet: {path: {{ $component.probePath | quote }}, port: {{ $component.probePort }}}
+            periodSeconds: 5
+            failureThreshold: 3
+          {{- if or $component.config $component.data }}
+          volumeMounts:
+            {{- if $component.config }}
+            - {name: config, mountPath: /etc/sd, readOnly: true}
+            {{- end }}
+            {{- if $component.data }}
+            - {name: data, mountPath: {{ $component.data }}}
+            {{- end }}
+            {{- if eq $name "grafana" }}
+            - {name: provisioning, mountPath: /etc/grafana/provisioning, readOnly: true}
+            - {name: dashboards, mountPath: /var/lib/sd-dashboards, readOnly: true}
+            {{- end }}
+            {{- if eq $name "alertmanager" }}
+            - {name: webhook, mountPath: /run/sd-secrets, readOnly: true}
+            {{- end }}
+          {{- end }}
+      {{- if or $component.config $component.data }}
+      volumes:
+        {{- if $component.config }}
+        - name: config
+          configMap: {name: {{ $name }}}
+        {{- end }}
+        {{- if $component.data }}
+        - name: data
+          {{- if and $prod (eq $name "prometheus") }}
+          persistentVolumeClaim: {claimName: prometheus-data}
+          {{- else }}
+          emptyDir: {sizeLimit: {{ $component.size }}}
+          {{- end }}
+        {{- end }}
+        {{- if eq $name "grafana" }}
+        - name: provisioning
+          configMap:
+            name: grafana-provisioning
+            items:
+              - {key: datasources.yaml, path: datasources/datasources.yaml}
+              - {key: dashboards.yaml, path: dashboards/dashboards.yaml}
+        - name: dashboards
+          configMap: {name: grafana-dashboards}
+        {{- end }}
+        {{- if eq $name "alertmanager" }}
+        - name: webhook
+          secret:
+            secretName: {{ $.Values.alertmanager.webhookSecret | quote }}
+            defaultMode: 0440
+            items:
+              - {key: webhook-url, path: webhook-url}
+        {{- end }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "sdobs.labels" $name | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "sdobs.labels" $name | nindent 4 }}
+  ports:
+    {{- range $component.ports }}
+    {{- if or (ne $name $collector) (has .name (list "server" "syslog")) }}
+    - name: {{ .name }}
+      port: {{ .port }}
+      targetPort: {{ .name }}
+      {{- with .protocol }}
+      protocol: {{ . }}
+      {{- end }}
+    {{- end }}
+    {{- end }}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-browser
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "sdobs.labels" $collector | nindent 4 }}
+  ports:
+    - {name: browser, port: 4319, targetPort: browser}
+{{- if $prod }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: prometheus-data
+spec:
+  storageClassName: {{ .Values.storageClass | quote }}
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: {{ .Values.prometheus.storageSize }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: otel-collector
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      {{- include "sdobs.labels" $collector | nindent 6 }}
+{{- end }}

@@ -1,0 +1,65 @@
+# Documentation values only: replace domains, TEST-NET IPs, digests and Secret names.
+# Never keep actual credentials or DKIM/JWT/TLS keys in Helm values.
+publicOrigin: https://discounts.example.org
+seniorEmail: moderator@example.org
+production:
+  domain: discounts.example.org
+  zone: ru-msk-a
+  workerSelector: workload.student-discounts.io/pool=platform
+  providerCapacityVerified: false
+  loadBalancerIP: 203.0.113.8
+  loadBalancerSourceCIDRs: [192.0.2.0/28]
+  podCIDRs: [10.244.0.0/16]
+  apiServerCIDRs: [10.96.0.1/32, 192.0.2.32/28]
+  geoURL: https://geo.example.org
+  geoCIDRs: [203.0.113.16/28]
+  jwtSecret: sd-jwt
+  tlsSecret: sd-tls
+  mediaTokenSecret: sd-media-token
+  registrySecret: sd-registry
+  media:
+    endpoint: https://s3.example.org
+    bucket: sd-production-media
+    region: ru-msk
+    secretName: sd-media-s3
+    cidrs: [198.51.100.0/28]
+
+images:
+  auth: registry.example.org/student-discounts/auth@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  submission: registry.example.org/student-discounts/submission@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  moderation: registry.example.org/student-discounts/moderation@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  media: registry.example.org/student-discounts/media@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  catalog: registry.example.org/student-discounts/catalog@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  search: registry.example.org/student-discounts/search@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  gateway: registry.example.org/student-discounts/gateway@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  web: registry.example.org/student-discounts/web@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+
+data:
+  storageClass: csi-ceph-ssd-ru-msk-a-retain
+  databaseSecrets:
+    auth: sd-auth-db
+    submission: sd-submission-db
+    moderation: sd-moderation-db
+    media: sd-media-db
+    catalog: sd-catalog-db
+    search: sd-search-db
+  valkeySecret: sd-valkey
+  backup:
+    endpointURL: https://s3.example.org
+    destinationPath: s3://sd-production-pg/pg
+    credentialsSecret: sd-pg-backup
+    endpointCIDRs: [198.51.100.0/28]
+
+loki:
+  s3: {endpoint: 'https://s3.example.org', bucket: sd-production-loki, region: ru-msk, secretName: sd-loki-s3}
+tempo:
+  s3: {endpoint: 'https://s3.example.org', bucket: sd-production-tempo, region: ru-msk, secretName: sd-tempo-s3}
+grafana:
+  adminSecret: sd-grafana-admin
+alertmanager:
+  webhookSecret: sd-alertmanager-webhook
+networkPolicy:
+  apiServerCIDRs: [10.96.0.1/32, 192.0.2.32/28]
+  nodeCIDRs: [192.0.2.64/26]
+  s3CIDRs: [198.51.100.0/28]
+  webhookCIDRs: [203.0.113.48/28]

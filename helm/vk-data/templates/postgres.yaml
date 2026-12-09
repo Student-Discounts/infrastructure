@@ -1,0 +1,151 @@
+{{- $apps := list "auth" "submission" "moderation" "media" "catalog" "search" -}}
+{{- $secrets := .Values.data.databaseSecrets -}}
+{{- if ne (len (uniq (values $secrets))) (len $apps) -}}
+{{- fail "data.databaseSecrets must name six distinct existing basic-auth Secrets" -}}
+{{- end }}
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: sd-postgres-backup
+  namespace: {{ .Release.Namespace }}
+spec:
+  configuration:
+    destinationPath: {{ .Values.data.backup.destinationPath | quote }}
+    endpointURL: {{ .Values.data.backup.endpointURL | quote }}
+    s3AddressingStyle: path
+    s3Credentials:
+      accessKeyId:
+        name: {{ .Values.data.backup.credentialsSecret | quote }}
+        key: ACCESS_KEY_ID
+      secretAccessKey:
+        name: {{ .Values.data.backup.credentialsSecret | quote }}
+        key: ACCESS_SECRET_KEY
+      region:
+        name: {{ .Values.data.backup.credentialsSecret | quote }}
+        key: REGION
+    wal:
+      compression: gzip
+    data:
+      compression: gzip
+      jobs: 1
+  retentionPolicy: 7d
+  instanceSidecarConfiguration:
+    resources:
+      requests: {cpu: 50m, memory: 96Mi}
+      limits: {cpu: 500m, memory: 256Mi}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: sd-postgres
+  namespace: {{ .Release.Namespace }}
+spec:
+  instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgis:17-3.6-standard-trixie@sha256:73593f14ce3ef6f5401a9867e6bbbcd9b8814029435d8d9dd32104458e06f769
+  enableSuperuserAccess: false
+  bootstrap:
+    initdb:
+      database: auth
+      owner: auth
+      secret:
+        name: {{ $secrets.auth | quote }}
+  managed:
+    roles:
+      {{- range $apps }}
+      - name: {{ . }}
+        ensure: present
+        login: true
+        passwordSecret:
+          name: {{ index $secrets . | quote }}
+      {{- end }}
+  storage:
+    storageClass: {{ .Values.data.storageClass | quote }}
+    size: 24Gi
+  resources:
+    requests: {cpu: 400m, memory: 768Mi}
+    limits: {cpu: '2', memory: 1536Mi}
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: required
+    topologyKey: kubernetes.io/hostname
+  postgresql:
+    parameters:
+      archive_timeout: '60s'
+      shared_buffers: '256MB'
+      pg_stat_statements.max: '10000'
+    pg_hba:
+      {{- range $apps }}
+      - hostssl {{ . }} {{ . }} all scram-sha-256
+      {{- end }}
+      # CNPG's local and replication rules precede this list. Block its generic fallback for network clients.
+      - host all all all reject
+  monitoring:
+    customQueriesConfigMap:
+      - name: sd-postgres-queries
+        key: queries
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: sd-postgres-backup
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sd-postgres-queries
+  namespace: {{ .Release.Namespace }}
+data:
+  queries: |
+    sd_statements:
+      query: |
+        SELECT coalesce(sum(calls), 0)::double precision AS calls,
+               coalesce(sum(total_exec_time), 0) / 1000 AS total_seconds,
+               coalesce(sum(calls) FILTER (WHERE mean_exec_time >= 1000), 0)::double precision
+                 AS calls_from_statements_with_slow_mean
+        FROM pg_stat_statements
+        WHERE dbid IN (SELECT oid FROM pg_database
+                       WHERE datname IN ('auth','submission','moderation','media','catalog','search'))
+      metrics:
+        - calls: {usage: COUNTER, description: 'Tracked application database statement executions'}
+        - total_seconds: {usage: COUNTER, description: 'Total application database statement execution time'}
+        - calls_from_statements_with_slow_mean:
+            usage: GAUGE
+            description: 'Tracked calls of statements whose running mean execution time is at least one second (not a per-execution latency count)'}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: sd-postgres-daily
+  namespace: {{ .Release.Namespace }}
+spec:
+  schedule: '0 0 2 * * *'
+  immediate: true
+  backupOwnerReference: self
+  cluster:
+    name: sd-postgres
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
+{{- range $apps }}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: sd-postgres-{{ . }}
+  namespace: {{ $.Release.Namespace }}
+spec:
+  name: {{ . }}
+  owner: {{ . }}
+  databaseReclaimPolicy: retain
+  cluster:
+    name: sd-postgres
+  {{- if or (eq . "catalog") (eq . "search") }}
+  extensions:
+    - name: postgis
+      ensure: present
+    {{- if eq . "catalog" }}
+    - name: btree_gist
+      ensure: present
+    {{- end }}
+  {{- end }}
+{{- end }}

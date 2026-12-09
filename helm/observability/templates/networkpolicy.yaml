@@ -1,0 +1,191 @@
+{{- if eq .Values.profile "prod" }}
+{{- $appNamespace := include "sdobs.appNamespace" . }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: telemetry-dns}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/part-of: sd-observability}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports: [{port: 53, protocol: TCP}, {port: 53, protocol: UDP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: collector}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "sdobs.labels" "otel-collector" | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ $appNamespace }}}
+          podSelector:
+            matchExpressions:
+              - {key: app, operator: In, values: [auth, submission, moderation, media, catalog, search, gateway]}
+      ports: [{port: 4318, protocol: TCP}]
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ $appNamespace }}}
+          podSelector:
+            matchLabels: {app: web}
+      ports: [{port: 4319, protocol: TCP}, {port: 5514, protocol: UDP}]
+    - from:
+        - podSelector:
+            matchLabels: {app: prometheus, app.kubernetes.io/part-of: sd-observability}
+      ports: [{port: 8888, protocol: TCP}]
+  egress:
+    {{- range $name, $port := dict "prometheus" 9090 "loki" 3100 "tempo" 4318 }}
+    - to:
+        - podSelector:
+            matchLabels: {app: {{ $name }}, app.kubernetes.io/part-of: sd-observability}
+      ports: [{port: {{ $port }}, protocol: TCP}]
+    {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: prometheus}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "sdobs.labels" "prometheus" | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app, operator: In, values: [otel-collector, grafana]}
+            matchLabels: {app.kubernetes.io/part-of: sd-observability}
+      ports: [{port: 9090, protocol: TCP}]
+  egress:
+    {{- range $name, $port := dict "otel-collector" 8888 "blackbox" 9115 "kube-state-metrics" 8080 "alertmanager" 9093 }}
+    - to:
+        - podSelector:
+            matchLabels: {app: {{ $name }}, app.kubernetes.io/part-of: sd-observability}
+      ports: [{port: {{ $port }}, protocol: TCP}]
+    {{- end }}
+    {{- range $port, $label := dict "8100" (dict "app" "gateway") "9113" (dict "app" "web") "9187" (dict "cnpg.io/cluster" "sd-postgres") "9404" (dict "sd.student-discounts/data-component" "kafka-broker") }}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ $appNamespace }}}
+          podSelector:
+            matchLabels:
+              {{- toYaml $label | nindent 14 }}
+      ports: [{port: {{ $port }}, protocol: TCP}]
+    {{- end }}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ $appNamespace }}}
+          podSelector:
+            matchLabels: {strimzi.io/name: sd-kafka-kafka-exporter}
+      ports: [{port: 9404, protocol: TCP}]
+    - to:
+        {{- range .Values.networkPolicy.nodeCIDRs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports: [{port: 10250, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: kubernetes-discovery}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app, operator: In, values: [prometheus, kube-state-metrics]}
+    matchLabels: {app.kubernetes.io/part-of: sd-observability}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- range .Values.networkPolicy.apiServerCIDRs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports: [{port: 443, protocol: TCP}, {port: 6443, protocol: TCP}]
+{{- range $name, $port := dict "blackbox" 9115 "kube-state-metrics" 8080 "alertmanager" 9093 }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: {{ $name }}}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "sdobs.labels" $name | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: prometheus, app.kubernetes.io/part-of: sd-observability}
+      ports: [{port: {{ $port }}, protocol: TCP}]
+  {{- if eq $name "blackbox" }}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ $appNamespace }}}
+          podSelector:
+            matchLabels: {app: web}
+      ports: [{port: 8082, protocol: TCP}]
+  {{- else if eq $name "alertmanager" }}
+  egress:
+    - to:
+        {{- range $.Values.networkPolicy.webhookCIDRs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports: [{port: 443, protocol: TCP}]
+  {{- end }}
+{{- end }}
+{{- range $name, $ports := dict "loki" (list 3100 3100) "tempo" (list 3200 4318) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: {{ $name }}}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "sdobs.labels" $name | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: grafana, app.kubernetes.io/part-of: sd-observability}
+      ports: [{port: {{ index $ports 0 }}, protocol: TCP}]
+    - from:
+        - podSelector:
+            matchLabels: {app: otel-collector, app.kubernetes.io/part-of: sd-observability}
+      ports: [{port: {{ index $ports 1 }}, protocol: TCP}]
+  egress:
+    - to:
+        {{- range $.Values.networkPolicy.s3CIDRs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports: [{port: 443, protocol: TCP}]
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: grafana}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "sdobs.labels" "grafana" | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    {{- range $name, $port := dict "prometheus" 9090 "loki" 3100 "tempo" 3200 }}
+    - to:
+        - podSelector:
+            matchLabels: {app: {{ $name }}, app.kubernetes.io/part-of: sd-observability}
+      ports: [{port: {{ $port }}, protocol: TCP}]
+    {{- end }}
+{{- end }}

@@ -6,6 +6,8 @@ exec:
     - pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
 {{- end -}}
 
+{{- if eq .Values.profile "dev" -}}
+
 {{- range $app := list "auth" "submission" "moderation" "media" "catalog" "search" }}
 {{- $name := printf "%s-db" $app }}
 ---
@@ -57,4 +59,5 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: {{ $name }}
+{{- end }}
 {{- end }}
