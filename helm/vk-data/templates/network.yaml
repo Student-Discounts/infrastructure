@@ -1,0 +1,171 @@
+{{- $api := .Values.production.apiServerCIDRs -}}
+{{- $backup := .Values.data.backup.endpointCIDRs -}}
+{{- $dns := dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" "kube-system")) "podSelector" (dict "matchLabels" (dict "k8s-app" "kube-dns")) -}}
+{{- $scrapers := dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" "sd-observability")) "podSelector" (dict "matchLabels" (dict "app" "prometheus" "app.kubernetes.io/part-of" "sd-observability")) -}}
+{{- $operatorNamespace := dict "matchLabels" (dict "kubernetes.io/metadata.name" "sd-operators") -}}
+{{- $postgresOperator := dict "namespaceSelector" $operatorNamespace "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "cloudnative-pg")) -}}
+{{- $kafkaOperator := dict "namespaceSelector" $operatorNamespace "podSelector" (dict "matchLabels" (dict "strimzi.io/kind" "cluster-operator")) -}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sd-postgres
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels: {cnpg.io/cluster: sd-postgres}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app, operator: In, values: [auth, submission, moderation, media, catalog, search]}
+        - podSelector:
+            matchLabels: {cnpg.io/cluster: sd-postgres}
+      ports: [{port: 5432}]
+    - from:
+        - {{ $postgresOperator | toJson }}
+        - podSelector:
+            matchLabels: {cnpg.io/cluster: sd-postgres}
+      ports: [{port: 8000}]
+    - from: [{{ $scrapers | toJson }}]
+      ports: [{port: 9187}]
+  egress:
+    - to: [{{ $dns | toJson }}]
+      ports: [{port: 53, protocol: TCP}, {port: 53, protocol: UDP}]
+    - to:
+        - podSelector:
+            matchLabels: {cnpg.io/cluster: sd-postgres}
+      ports: [{port: 5432}, {port: 8000}]
+    - to:
+        {{- range $api }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports: [{port: 443}, {port: 6443}]
+    - to:
+        {{- range $backup }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports: [{port: 443}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sd-kafka-broker
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels: {sd.student-discounts/data-component: kafka-broker}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app, operator: In, values: [submission, moderation, media, catalog, search, schema-registry]}
+      ports: [{port: 9093}]
+    - from:
+        - podSelector:
+            matchLabels: {strimzi.io/cluster: sd-kafka}
+        - {{ $kafkaOperator | toJson }}
+      ports: [{port: 9091}]
+    - from:
+        - podSelector:
+            matchLabels: {sd.student-discounts/data-component: kafka-broker}
+      ports: [{port: 9090}]
+    - from: [{{ $kafkaOperator | toJson }}]
+      ports: [{port: 8443}]
+    - from: [{{ $scrapers | toJson }}]
+      ports: [{port: 9404}]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {sd.student-discounts/data-component: kafka-broker}
+      ports: [{port: 9090}, {port: 9091}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sd-kafka-support
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels: {strimzi.io/cluster: sd-kafka}
+  policyTypes: [Egress]
+  egress:
+    - to: [{{ $dns | toJson }}]
+      ports: [{port: 53, protocol: TCP}, {port: 53, protocol: UDP}]
+    - to:
+        - podSelector:
+            matchLabels: {sd.student-discounts/data-component: kafka-broker}
+      ports: [{port: 9091}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sd-kafka-entity-operator
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels: {strimzi.io/name: sd-kafka-entity-operator}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- range $api }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports: [{port: 443}, {port: 6443}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sd-kafka-exporter
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels: {strimzi.io/name: sd-kafka-kafka-exporter}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{{ $scrapers | toJson }}]
+      ports: [{port: 9404}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sd-schema-registry
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels: {app: schema-registry}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app, operator: In, values: [catalog, search, schema-registry]}
+      ports: [{port: 8081}]
+  egress:
+    - to: [{{ $dns | toJson }}]
+      ports: [{port: 53, protocol: TCP}, {port: 53, protocol: UDP}]
+    - to:
+        - podSelector:
+            matchLabels: {sd.student-discounts/data-component: kafka-broker}
+      ports: [{port: 9093}]
+    - to:
+        - podSelector:
+            matchLabels: {app: schema-registry}
+      ports: [{port: 8081}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sd-rate-limit
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels: {app: sd-rate-limit}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: gateway}
+      ports: [{port: 6379}]
+  egress: []

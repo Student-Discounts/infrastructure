@@ -1,0 +1,11 @@
+route:
+  receiver: operator-webhook
+  group_by: [alertname, service_name]
+  group_wait: 15s
+  group_interval: 1m
+  repeat_interval: 4h
+receivers:
+  - name: operator-webhook
+    webhook_configs:
+      - url_file: /run/sd-secrets/webhook-url
+        send_resolved: true

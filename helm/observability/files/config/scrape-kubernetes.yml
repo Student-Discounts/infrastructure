@@ -1,0 +1,126 @@
+{{- $appNamespace := include "sdobs.appNamespace" . -}}
+{{- $prod := eq .Values.profile "prod" -}}
+- job_name: gateway
+  kubernetes_sd_configs: &app_pods
+    - role: pod
+      namespaces:
+        names: [{{ $appNamespace | quote }}]
+  relabel_configs:
+    - source_labels: [__meta_kubernetes_pod_label_app, __meta_kubernetes_pod_container_port_name, __meta_kubernetes_pod_phase]
+      regex: gateway;status;Running
+      action: keep
+    - target_label: service_name
+      replacement: gateway
+    - &pod_label
+      source_labels: [__meta_kubernetes_pod_name]
+      target_label: pod
+- job_name: web
+  kubernetes_sd_configs: *app_pods
+  relabel_configs:
+    - source_labels: [__meta_kubernetes_pod_label_app, __meta_kubernetes_pod_container_port_name, __meta_kubernetes_pod_phase]
+      regex: web;metrics;Running
+      action: keep
+    - target_label: service_name
+      replacement: web
+    - *pod_label
+- job_name: otel-collector
+  kubernetes_sd_configs:
+    - role: pod
+      namespaces:
+        names: [{{ .Release.Namespace | quote }}]
+  relabel_configs:
+    - source_labels: [__meta_kubernetes_pod_label_app, __meta_kubernetes_pod_container_port_name, __meta_kubernetes_pod_phase]
+      regex: otel-collector;metrics;Running
+      action: keep
+    - target_label: service_name
+      replacement: otel-collector
+    - *pod_label
+- job_name: edge-probe
+  metrics_path: /probe
+  params:
+    module: [edge-jwks]
+  static_configs:
+    - targets: [{{ printf "http://web.%s.svc:%d/.well-known/jwks.json" $appNamespace (ternary 8082 8080 $prod) | quote }}]
+      labels: {service_name: web, instance: in-cluster edge probe}
+  relabel_configs:
+    - source_labels: [__address__]
+      target_label: __param_target
+    - target_label: __address__
+      replacement: blackbox:9115
+- job_name: kube-state-metrics
+  static_configs:
+    - targets: [kube-state-metrics:8080]
+      labels: {service_name: kube-state-metrics}
+- job_name: kubelet
+  scheme: https
+  kubernetes_sd_configs: &nodes [{role: node}]
+  authorization: &kubelet_token
+    credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+  tls_config: &kubelet_tls
+    {{- if $prod }}
+    ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+    {{- else }}
+    # Minikube's Kubelet uses a self-signed serving certificate.
+    insecure_skip_verify: true
+    {{- end }}
+  relabel_configs:
+    - &node_label
+      source_labels: [__meta_kubernetes_node_name]
+      target_label: node
+    - &node_instance
+      source_labels: [__meta_kubernetes_node_name]
+      target_label: instance
+    - &kubelet_label
+      target_label: service_name
+      replacement: kubelet
+  metric_relabel_configs:
+    - source_labels: [__name__]
+      regex: 'kubelet_volume_stats_(used|capacity|available)_bytes|kubelet_running_(pods|containers)'
+      action: keep
+- job_name: kubelet-cadvisor
+  scheme: https
+  metrics_path: /metrics/cadvisor
+  kubernetes_sd_configs: *nodes
+  authorization: *kubelet_token
+  tls_config: *kubelet_tls
+  relabel_configs:
+    - *node_label
+    - *node_instance
+    - *kubelet_label
+  metric_relabel_configs:
+    - source_labels: [__name__]
+      regex: 'container_(cpu_usage_seconds_total|memory_(working_set_bytes|rss))|machine_(cpu_cores|memory_bytes)'
+      action: keep
+{{- if $prod }}
+- job_name: cnpg
+  kubernetes_sd_configs: *app_pods
+  relabel_configs:
+    - source_labels: [__meta_kubernetes_pod_label_cnpg_io_cluster, __meta_kubernetes_pod_container_port_number, __meta_kubernetes_pod_phase]
+      regex: sd-postgres;9187;Running
+      action: keep
+    - target_label: service_name
+      replacement: postgres
+    - *pod_label
+  metric_relabel_configs:
+    - source_labels: [__name__]
+      regex: 'cnpg_(pg_stat_database_numbackends|pg_locks_count|pg_stat_activity_count|sd_statements_(calls|total_seconds|calls_from_statements_with_slow_mean)|collector_up|pg_replication_.*|pg_settings_max_connections)'
+      action: keep
+- job_name: kafka
+  kubernetes_sd_configs: *app_pods
+  relabel_configs:
+    - source_labels: [__meta_kubernetes_pod_label_sd_student_discounts_data_component, __meta_kubernetes_pod_container_port_number, __meta_kubernetes_pod_phase]
+      regex: kafka-broker;9404;Running
+      action: keep
+    - target_label: service_name
+      replacement: kafka
+    - *pod_label
+- job_name: kafka-exporter
+  kubernetes_sd_configs: *app_pods
+  relabel_configs:
+    - source_labels: [__meta_kubernetes_pod_label_strimzi_io_name, __meta_kubernetes_pod_container_port_number, __meta_kubernetes_pod_phase]
+      regex: sd-kafka-kafka-exporter;9404;Running
+      action: keep
+    - target_label: service_name
+      replacement: kafka
+    - *pod_label
+{{- end }}

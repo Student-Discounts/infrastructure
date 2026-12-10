@@ -1,0 +1,10 @@
+profile: prod
+telemetry:
+  enabled: true
+  namespace: sd-observability
+  sampleRate: 0.1
+replicas:
+  auth: 2
+  search: 2
+  gateway: 2
+  web: 2

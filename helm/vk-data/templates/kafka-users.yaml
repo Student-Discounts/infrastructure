@@ -1,0 +1,59 @@
+{{- $clients := dict
+  "media" (dict "write" (list "submission.workflow.v1"))
+  "submission" (dict "admin" true "read" (list "submission.workflow.v1") "write" (list "submission.events.v1" "catalog.publication.metadata.v1" "submission.workflow.v1.DLT") "groups" (list "submission-workflow-v1"))
+  "moderation" (dict "admin" true "read" (list "submission.events.v1" "submission.workflow.v1.DLT") "write" (list "submission.workflow.v1" "moderation.events.v1" "moderation.consumer.v1.DLT") "groups" (list "moderation-submission-v1" "moderation-submission-v1-command-outcomes"))
+  "catalog" (dict "read" (list "submission.events.v1" "catalog.publication.metadata.v1") "write" (list "submission.workflow.v1" "catalog.search.events") "groups" (list "catalog-publication-v1"))
+  "search" (dict "read" (list "catalog.search.events") "groups" (list "search-catalog-preview"))
+  "registry" (dict "read" (list "_schemas") "write" (list "_schemas") "groups" (list "schema-registry" "schema-registry-store") "admin" true)
+-}}
+{{- range $client, $access := $clients }}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: sd-kafka-{{ $client }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    strimzi.io/cluster: sd-kafka
+spec:
+  authentication:
+    type: tls
+  authorization:
+    type: simple
+    acls:
+      {{- if or $access.admin $access.write }}
+      - resource:
+          type: cluster
+        operations:
+          {{- if $access.admin }}
+          - Describe
+          {{- end }}
+          {{- if $access.write }}
+          - IdempotentWrite
+          {{- end }}
+      {{- end }}
+      {{- range $access.groups }}
+      - resource:
+          type: group
+          name: {{ . | quote }}
+          patternType: literal
+        operations: [Read]
+      {{- end }}
+      {{- range uniq (concat ($access.read | default (list)) ($access.write | default (list))) }}
+      - resource:
+          type: topic
+          name: {{ . | quote }}
+          patternType: literal
+        operations:
+          - Describe
+          {{- if has . ($access.read | default (list)) }}
+          - Read
+          {{- end }}
+          {{- if has . ($access.write | default (list)) }}
+          - Write
+          {{- end }}
+          {{- if eq $client "registry" }}
+          - DescribeConfigs
+          {{- end }}
+      {{- end }}
+{{- end }}

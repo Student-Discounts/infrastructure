@@ -1,0 +1,401 @@
+{
+  "uid": "sd-overview",
+  "title": "Student Discounts / Platform overview",
+  "tags": [
+    "student-discounts"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 41,
+  "version": 1,
+  "editable": false,
+  "refresh": "30s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "templating": {
+    "list": []
+  },
+  "panels": [
+    {
+      "title": "Targets and interpretation",
+      "type": "text",
+      "options": {
+        "mode": "markdown",
+        "content": "**Design targets (not measured SLO attainment):** 99.9% monthly public API availability; Catalog/Search read p95 ≤ 300 ms, p99 ≤ 800 ms; Submission write p95 ≤ 500 ms, excluding human review. In-cluster edge probe only: Web → Gateway → Auth JWKS. It is not an external availability measurement."
+      },
+      "id": 1,
+      "gridPos": {
+        "h": 4,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+      ]
+    },
+    {
+      "title": "In-cluster edge probe",
+      "description": "In-cluster edge probe only: Web → Gateway → Auth JWKS. It is not an external availability measurement.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 2,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 4
+      },
+      "targets": [
+        {"refId":"A","expr":"probe_success{job=\"edge-probe\"}","legendFormat":"JWKS probe","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"B","expr":"avg_over_time(probe_success{job=\"edge-probe\"}[$__range])","legendFormat":"Probe success (available samples)","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Gateway requests by service",
+      "description": "No data means there were no observations or the signal is missing. Compare request counts, scrape targets and the in-cluster probe.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 3,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 4
+      },
+      "targets": [
+        {"refId":"A","expr":"sum by (service) (rate(kong_http_requests_total[$__rate_interval]))","legendFormat":"{{service}}","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Gateway HTTP status families",
+      "description": "No data means there were no observations or the signal is missing. Compare request counts, scrape targets and the in-cluster probe.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 4,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 12
+      },
+      "targets": [
+        {"refId":"A","expr":"sum by (family) (label_replace(rate(kong_http_requests_total[$__rate_interval]),\"family\",\"${1}xx\",\"code\",\"([1-5])[0-9][0-9]\"))","legendFormat":"{{family}}","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Gateway error ratios",
+      "description": "No data means there were no observations or the signal is missing. Compare request counts, scrape targets and the in-cluster probe.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 5,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 12
+      },
+      "targets": [
+        {"refId":"A","expr":"(sum(rate(kong_http_requests_total{code=~\"4..\"}[$__rate_interval])) or (0 * sum(rate(kong_http_requests_total[$__rate_interval])))) / sum(rate(kong_http_requests_total[$__rate_interval]))","legendFormat":"4xx","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"B","expr":"(sum(rate(kong_http_requests_total{code=~\"5..\"}[$__rate_interval])) or (0 * sum(rate(kong_http_requests_total[$__rate_interval])))) / sum(rate(kong_http_requests_total[$__rate_interval]))","legendFormat":"5xx","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Web requests by class",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "sd-loki"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 6,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 20
+      },
+      "targets": [
+        {"refId":"A","expr":"sum by (location_class) (rate({service_name=\"web\"} | location_class=~\"api|jwks|static\" [$__auto]))","queryType":"range","datasource":{"type":"loki","uid":"sd-loki"}}
+      ]
+    },
+    {
+      "title": "Web HTTP status families",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "sd-loki"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 7,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 20
+      },
+      "targets": [
+        {"refId":"A","expr":"sum by (family) (rate({service_name=\"web\"} | http_status_code=~\"[1-5][0-9][0-9]\" | label_format family=`{{ .http_status_code | substr 0 1 }}xx` [$__auto]))","queryType":"range","datasource":{"type":"loki","uid":"sd-loki"}}
+      ]
+    },
+    {
+      "title": "Edge latency by upstream",
+      "description": "No data means there were no observations or the signal is missing. Compare request counts, scrape targets and the in-cluster probe.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 8,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 28
+      },
+      "targets": [
+        {"refId":"A","expr":"histogram_quantile(0.5, sum by (le, service) (rate(kong_request_latency_ms_bucket[$__rate_interval])))","legendFormat":"{{service}} p50","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"B","expr":"histogram_quantile(0.95, sum by (le, service) (rate(kong_request_latency_ms_bucket[$__rate_interval])))","legendFormat":"{{service}} p95","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"C","expr":"histogram_quantile(0.99, sum by (le, service) (rate(kong_request_latency_ms_bucket[$__rate_interval])))","legendFormat":"{{service}} p99","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Catalog and Search read latency",
+      "description": "No data means there were no observations or the signal is missing. Compare request counts, scrape targets and the in-cluster probe.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "value": 0.3,
+                "color": "orange"
+              },
+              {
+                "value": 0.8,
+                "color": "red"
+              }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 9,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 28
+      },
+      "targets": [
+        {"refId":"A","expr":"histogram_quantile(0.5, sum by (le, service_name) (rate(http_server_requests_seconds_bucket{service_name=~\"catalog|search\",uri=~\"/api/.*\",method=\"GET\"}[$__rate_interval])))","legendFormat":"{{service}} p50","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"B","expr":"histogram_quantile(0.95, sum by (le, service_name) (rate(http_server_requests_seconds_bucket{service_name=~\"catalog|search\",uri=~\"/api/.*\",method=\"GET\"}[$__rate_interval])))","legendFormat":"{{service}} p95","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"C","expr":"histogram_quantile(0.99, sum by (le, service_name) (rate(http_server_requests_seconds_bucket{service_name=~\"catalog|search\",uri=~\"/api/.*\",method=\"GET\"}[$__rate_interval])))","legendFormat":"{{service}} p99","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Submission write latency",
+      "description": "No data means there were no observations or the signal is missing. Compare request counts, scrape targets and the in-cluster probe.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "value": 0.5,
+                "color": "orange"
+              }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 10,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 36
+      },
+      "targets": [
+        {"refId":"A","expr":"histogram_quantile(0.5, sum by (le, service_name) (rate(http_server_requests_seconds_bucket{service_name=\"submission\",uri=~\"/api/.*\",method=~\"POST|PUT|PATCH|DELETE\"}[$__rate_interval])))","legendFormat":"p50","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"B","expr":"histogram_quantile(0.95, sum by (le, service_name) (rate(http_server_requests_seconds_bucket{service_name=\"submission\",uri=~\"/api/.*\",method=~\"POST|PUT|PATCH|DELETE\"}[$__rate_interval])))","legendFormat":"p95","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"C","expr":"histogram_quantile(0.99, sum by (le, service_name) (rate(http_server_requests_seconds_bucket{service_name=\"submission\",uri=~\"/api/.*\",method=~\"POST|PUT|PATCH|DELETE\"}[$__rate_interval])))","legendFormat":"p99","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    }
+  ]
+}

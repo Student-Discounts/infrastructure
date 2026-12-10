@@ -1,4 +1,10 @@
 {{- $kongConfig := required "kongConfig must contain the real Kong configuration" .Values.kongConfig -}}
+{{- $prod := eq .Values.profile "prod" -}}
+{{- $settings := .Values.production -}}
+{{- $telemetry := .Values.telemetry -}}
+{{- $gatewayReplicas := int (default 1 .Values.replicas.gateway) -}}
+{{- $webReplicas := int (default 1 .Values.replicas.web) -}}
+{{- $nginx := tpl (.Files.Get "files/nginx/default.conf") . -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -8,13 +14,17 @@ data:
     {{- $kongConfig | nindent 4 }}
 ---
 {{ include "sd.service" (dict "name" "gateway" "port" 8000 "portName" "proxy") }}
+{{- if gt $gatewayReplicas 1 }}
+---
+{{ include "sd.replicaBudget" "gateway" }}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: gateway
 spec:
-  replicas: 1
+  {{- include "sd.replicatedStrategy" (dict "replicas" $gatewayReplicas) | nindent 2 }}
   selector:
     matchLabels:
       app: gateway
@@ -22,13 +32,27 @@ spec:
     metadata:
       labels:
         app: gateway
+        sd.student-discounts/workload: gateway
       annotations:
         checksum/config: {{ $kongConfig | sha256sum | quote }}
     spec:
       enableServiceLinks: false
+      automountServiceAccountToken: false
+      {{- if gt $gatewayReplicas 1 }}
+      {{- include "sd.replicaPlacement" "gateway" | nindent 6 }}
+      {{- end }}
+      {{- if and $prod $settings.registrySecret }}
+      imagePullSecrets:
+        - name: {{ $settings.registrySecret }}
+      {{- end }}
       containers:
         - name: kong
-          image: kong:3.9.4
+          image: {{ required "images.gateway is required" .Values.images.gateway | quote }}
+          {{- if $prod }}
+          resources:
+            requests: {cpu: 150m, memory: 256Mi}
+            limits: {cpu: 750m, memory: 512Mi}
+          {{- end }}
           ports:
             - name: proxy
               containerPort: 8000
@@ -46,11 +70,26 @@ spec:
             - name: KONG_STATUS_LISTEN
               value: 0.0.0.0:8100
             - name: KONG_PROXY_ACCESS_LOG
-              value: /dev/stdout
+              value: {{ ternary "off" "/dev/stdout" $telemetry.enabled | quote }}
             - name: KONG_PROXY_ERROR_LOG
               value: /dev/stderr
             - name: KONG_HEADERS
               value: "off"
+            {{- if $telemetry.enabled }}
+            - name: KONG_TRACING_INSTRUMENTATIONS
+              value: request,balancer
+            {{- end }}
+            {{- if $prod }}
+            - name: KONG_ANONYMOUS_REPORTS
+              value: "off"
+            - name: KONG_TRUSTED_IPS
+              value: {{ join "," $settings.podCIDRs | quote }}
+            - name: KONG_REAL_IP_HEADER
+              value: X-Forwarded-For
+            - name: KONG_REAL_IP_RECURSIVE
+              value: "off"
+            {{- include "sd.secretEnv" (dict "name" "SD_RATE_LIMIT_PASSWORD" "key" "password" "secret" .Values.data.valkeySecret) | nindent 12 }}
+            {{- end }}
           volumeMounts:
             - name: config
               mountPath: /kong
@@ -61,14 +100,48 @@ spec:
           configMap:
             name: gateway-config
 ---
+{{- if $prod }}
+{{ include "sd.service" (dict "name" "web" "port" 8082 "portName" "probe") }}
+{{- if not (eq $settings.publishEdge false) }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web-public
+  annotations:
+    loadbalancer.openstack.org/proxy-protocol: "true"
+spec:
+  type: LoadBalancer
+  loadBalancerIP: {{ $settings.loadBalancerIP | quote }}
+  externalTrafficPolicy: Local
+  selector:
+    app: web
+  ports:
+    - {name: http, port: 80, targetPort: http}
+    - {name: https, port: 443, targetPort: https}
+{{- end }}
+{{- else }}
 {{ include "sd.service" (dict "name" "web" "port" 8080 "portName" "http") }}
+{{- end }}
+{{- if gt $webReplicas 1 }}
+---
+{{ include "sd.replicaBudget" "web" }}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: web-nginx
+data:
+  default.conf: |-
+    {{- $nginx | nindent 4 }}
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: web
 spec:
-  replicas: 1
+  {{- include "sd.replicatedStrategy" (dict "replicas" $webReplicas) | nindent 2 }}
   selector:
     matchLabels:
       app: web
@@ -76,13 +149,62 @@ spec:
     metadata:
       labels:
         app: web
+        sd.student-discounts/workload: web
+      annotations:
+        checksum/config: {{ $nginx | sha256sum | quote }}
     spec:
       enableServiceLinks: false
+      automountServiceAccountToken: false
+      {{- if gt $webReplicas 1 }}
+      {{- include "sd.replicaPlacement" "web" | nindent 6 }}
+      {{- end }}
+      {{- if and $prod $settings.registrySecret }}
+      imagePullSecrets:
+        - name: {{ $settings.registrySecret }}
+      {{- end }}
       containers:
         - name: web
-          image: {{ printf "sd-web:%s" .Values.imageTag | quote }}
-          imagePullPolicy: Never
+          image: {{ required "images.web is required" .Values.images.web | quote }}
+          imagePullPolicy: {{ ternary "IfNotPresent" "Never" $prod }}
+          {{- if $prod }}
+          resources:
+            requests: {cpu: 75m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          {{- end }}
           ports:
             - name: http
               containerPort: 8080
+            {{- if $prod }}
+            - {name: https, containerPort: 8443}
+            - {name: probe, containerPort: 8082}
+            {{- end }}
+          volumeMounts:
+            - name: nginx
+              mountPath: /etc/nginx/conf.d/default.conf
+              subPath: default.conf
+              readOnly: true
+            {{- if $prod }}
+            - {name: tls, mountPath: /etc/nginx/tls, readOnly: true}
+            {{- end }}
+          {{- if $prod }}
+          {{- include "sd.httpProbes" (dict "path" "/ready" "port" "probe") | nindent 10 }}
+          {{- else }}
           {{- include "sd.httpProbes" (dict "path" "/" "port" "http") | nindent 10 }}
+          {{- end }}
+        {{- if $telemetry.enabled }}
+        - name: nginx-exporter
+          image: {{ $telemetry.nginxExporter | quote }}
+          args: [--nginx.scrape-uri=http://127.0.0.1:8081/stub_status]
+          ports:
+            - {name: metrics, containerPort: 9113}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 48Mi}
+        {{- end }}
+      volumes:
+        - name: nginx
+          configMap: {name: web-nginx}
+        {{- if $prod }}
+        - name: tls
+          secret: {secretName: {{ $settings.tlsSecret | quote }}}
+        {{- end }}

@@ -1,3 +1,4 @@
+{{- if eq .Values.profile "dev" -}}
 {{ include "sd.service" (dict "name" "schema-registry" "port" 8081 "portName" "http") }}
 ---
 apiVersion: apps/v1
@@ -34,3 +35,4 @@ spec:
             - name: SCHEMA_REGISTRY_HEAP_OPTS
               value: -Xms64m -Xmx256m
           {{- include "sd.httpProbes" (dict "path" "/subjects" "port" "http") | nindent 10 }}
+{{- end }}
