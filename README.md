@@ -212,6 +212,27 @@ Before accepting staging, verify backup restore, broker ACL denials, client-IP r
 limits across replicas, real HTTPS, and delivery to the isolated HTTPS alert receiver.
 Configuration alone does not demonstrate SLO, RPO or RTO attainment.
 
+## Web application firewall
+
+The VK Cloud profile runs ModSecurity with OWASP CRS on `/api/` in blocking
+mode (`wafMode: "On"`). Requests that the WAF blocks do not reach Kong.
+Static assets, JWKS and health checks are not inspected. The WAF uses the
+existing Nginx pods and does not provide upstream DDoS protection.
+
+Run `bash scripts/check-profiles.sh --waf-only` for an offline profile render and
+a Docker smoke test of SQL injection, XSS, and path traversal patterns in all
+three WAF modes. On staging, exercise search, sign-in, submission and media
+upload; watch the `web` pod logs and check latency, CPU and memory. Audit records
+contain timestamps, transaction IDs and connection addresses, not request URLs,
+headers, bodies or matched values. `kubectl logs -n sd-prod -l app=web -c web`
+reads the container logs; keep access restricted.
+
+CRS blocks the HTTP `Expect` header; use `-H 'Expect:'` for
+multipart uploads from curl, which can add it automatically. Browser uploads
+do not send it. Set `wafMode: DetectionOnly` to stop blocking while keeping
+inspection, or `wafMode: "Off"` to bypass inspection. The Minikube profile
+defaults to `"Off"`.
+
 ## Validate deployment profiles
 
 With Docker, Helm, yq v4, jq, and Python 3 with PyYAML/jsonschema installed, run

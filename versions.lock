@@ -1,4 +1,5 @@
 # Upstream multi-architecture manifest digests (linux/amd64, linux/arm64).
+waf_nginx=owasp/modsecurity-crs:nginx@sha256:7d0a37cc689ef3b4f87ddea23ac74da12bdd55240c99c2f0073601d215b935f9
 java_agent_version=2.32.0
 java_agent_sha256=f787eb6c7f3d18e69a431e108a15278d25ee37f83d68b678f621e063f3988f82
 collector=otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f

@@ -4,6 +4,8 @@ umask 077
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 infra=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 workspace=$(dirname "$infra")
+# shellcheck source=../versions.lock
+source "$infra/versions.lock"
 profile= registry= output= publish=0
 while (( $# )); do
     case $1 in
@@ -77,8 +79,8 @@ build_spring_image search "$workspace/search/build/libs/search-service-0.0.1-SNA
 
 cp "$web/"{package.json,package-lock.json,index.html,tsconfig.json,vite.config.ts} "$work/web/"
 cp -R "$web/src" "$work/web/"
-cp "$infra/images/nginx.conf" "$work/web/"
-build_image web "$infra/images/web.Dockerfile" "$work/web"
+cp "$infra/images/"{nginx.conf,nginx-main.conf} "$work/web/"
+build_image web "$infra/images/web.Dockerfile" "$work/web" --build-arg "WAF_IMAGE=$waf_nginx"
 if [[ -n "$profile" ]]; then
     docker image inspect kong:3.9.4 >/dev/null 2>&1 || docker pull kong:3.9.4
     load_image kong:3.9.4
