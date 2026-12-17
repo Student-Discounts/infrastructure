@@ -4,6 +4,7 @@
   "required": ["profile", "publicOrigin", "images", "telemetry", "kongConfig", "seniorEmail"],
   "properties": {
     "profile": {"enum": ["dev", "prod"]},
+    "wafMode": {"enum": ["Off", "DetectionOnly", "On"]},
     "images": {
       "type": "object",
       "required": ["auth", "submission", "moderation", "media", "catalog", "search", "gateway", "web"],
