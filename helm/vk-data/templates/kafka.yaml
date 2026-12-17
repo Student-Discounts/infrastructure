@@ -1,0 +1,115 @@
+{{- $storage := .Values.data.storageClass -}}
+{{- $topics := list "submission.events.v1" "submission.workflow.v1" "submission.workflow.v1.DLT" "catalog.publication.metadata.v1" "catalog.search.events" "moderation.events.v1" "moderation.consumer.v1.DLT" "_schemas" -}}
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaNodePool
+metadata:
+  name: brokers
+  namespace: {{ .Release.Namespace }}
+  labels:
+    strimzi.io/cluster: sd-kafka
+spec:
+  replicas: 3
+  roles: [controller, broker]
+  storage:
+    type: persistent-claim
+    size: 24Gi
+    class: {{ $storage | quote }}
+    deleteClaim: false
+    kraftMetadata: shared
+  resources:
+    requests: {cpu: 400m, memory: 1Gi}
+    limits: {cpu: '2', memory: 2Gi}
+  jvmOptions:
+    -Xms: 512m
+    -Xmx: 768m
+  template:
+    pod:
+      metadata:
+        labels:
+          sd.student-discounts/data-component: kafka-broker
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  sd.student-discounts/data-component: kafka-broker
+---
+apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: sd-kafka
+  namespace: {{ .Release.Namespace }}
+spec:
+  kafka:
+    version: 4.1.2
+    image: quay.io/strimzi/kafka@sha256:39bce6f044fe43c62b1355b4e855866899685f316db15cd25a27f7f37fffa99f
+    listeners:
+      - name: tls
+        port: 9093
+        type: internal
+        tls: true
+        authentication:
+          type: tls
+    authorization:
+      type: simple
+    config:
+      auto.create.topics.enable: false
+      default.replication.factor: 3
+      offsets.topic.replication.factor: 3
+      transaction.state.log.replication.factor: 3
+      transaction.state.log.min.isr: 2
+      min.insync.replicas: 2
+    metricsConfig:
+      type: jmxPrometheusExporter
+      valueFrom:
+        configMapKeyRef:
+          name: sd-kafka-metrics
+          key: metrics.yaml
+  entityOperator:
+    topicOperator:
+      resources:
+        requests: {cpu: 50m, memory: 192Mi}
+        limits: {cpu: 500m, memory: 384Mi}
+    userOperator:
+      resources:
+        requests: {cpu: 50m, memory: 192Mi}
+        limits: {cpu: 500m, memory: 384Mi}
+  kafkaExporter:
+    groupRegex: '^(submission-workflow-v1|moderation-submission-v1(-command-outcomes)?|catalog-publication-v1|search-catalog-preview)$'
+    topicRegex: '^(submission\.(events|workflow)\.v1(\.DLT)?|catalog\.publication\.metadata\.v1|catalog\.search\.events|moderation\.(events\.v1|consumer\.v1\.DLT))$'
+    resources:
+      requests: {cpu: 50m, memory: 64Mi}
+      limits: {cpu: 250m, memory: 128Mi}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sd-kafka-metrics
+  namespace: {{ .Release.Namespace }}
+data:
+  metrics.yaml: |
+    lowercaseOutputName: true
+    rules:
+      - pattern: 'kafka.server<type=ReplicaManager, name=UnderReplicatedPartitions><>Value'
+        name: kafka_server_replicamanager_underreplicatedpartitions
+        type: GAUGE
+{{- range $topics }}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: {{ if eq . "_schemas" }}sd-kafka-schemas{{ else }}{{ . | lower }}{{ end }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    strimzi.io/cluster: sd-kafka
+spec:
+  topicName: {{ . | quote }}
+  partitions: 1
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    {{- if eq . "_schemas" }}
+    cleanup.policy: compact
+    {{- end }}
+{{- end }}

@@ -1,0 +1,312 @@
+{
+  "uid": "sd-service",
+  "title": "Student Discounts / JVM service",
+  "tags": [
+    "student-discounts"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 41,
+  "version": 1,
+  "editable": false,
+  "refresh": "30s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "service",
+        "label": "JVM service",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "sd-prometheus"
+        },
+        "query": "label_values({service_name=~\"auth|submission|moderation|media|catalog|search\"},service_name)",
+        "definition": "label_values({service_name=~\"auth|submission|moderation|media|catalog|search\"},service_name)",
+        "refresh": 1,
+        "includeAll": true,
+        "allValue": "auth|submission|moderation|media|catalog|search",
+        "multi": true,
+        "current": {
+          "text": "All",
+          "value": "$__all",
+          "selected": true
+        },
+        "options": []
+      }
+    ]
+  },
+  "panels": [
+    {
+      "title": "Scope",
+      "type": "text",
+      "options": {
+        "mode": "markdown",
+        "content": "Select a JVM service. HTTP series represent Spring MVC requests; gateway and Nginx are on **Platform overview**. Missing process or pool metrics are not reported as zero."
+      },
+      "id": 1,
+      "gridPos": {
+        "h": 4,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+      ]
+    },
+    {
+      "title": "Request rate by route and verb",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 2,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 4
+      },
+      "targets": [
+        {"refId":"A","expr":"sum by (uri, method) (rate(http_server_requests_seconds_count{service_name=~\"$service\"}[$__rate_interval]))","legendFormat":"{{method}} {{uri}}","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "HTTP outcome",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 3,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 4
+      },
+      "targets": [
+        {"refId":"A","expr":"sum by (status) (rate(http_server_requests_seconds_count{service_name=~\"$service\"}[$__rate_interval]))","legendFormat":"HTTP {{status}}","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Route latency",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 4,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 12
+      },
+      "targets": [
+        {"refId":"A","expr":"histogram_quantile(0.5, sum by (le, method, uri) (rate(http_server_requests_seconds_bucket{service_name=~\"$service\"}[$__rate_interval])))","legendFormat":"{{method}} {{uri}} p50","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"B","expr":"histogram_quantile(0.95, sum by (le, method, uri) (rate(http_server_requests_seconds_bucket{service_name=~\"$service\"}[$__rate_interval])))","legendFormat":"{{method}} {{uri}} p95","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"C","expr":"histogram_quantile(0.99, sum by (le, method, uri) (rate(http_server_requests_seconds_bucket{service_name=~\"$service\"}[$__rate_interval])))","legendFormat":"{{method}} {{uri}} p99","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Process CPU",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 5,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 12
+      },
+      "targets": [
+        {"refId":"A","expr":"process_cpu_usage_ratio{service_name=~\"$service\"} or process_cpu_usage{service_name=~\"$service\"}","legendFormat":"{{instance}}","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Process RSS and JVM heap",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 6,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 20
+      },
+      "targets": [
+        {"refId":"A","expr":"sum by (pod) (container_memory_rss{container=~\"$service\",container!=\"POD\"})","legendFormat":"{{pod}} RSS","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"B","expr":"sum by (instance) (jvm_memory_used_bytes{service_name=~\"$service\",area=\"heap\"})","legendFormat":"{{instance}} heap used","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"C","expr":"sum by (instance) (jvm_memory_committed_bytes{service_name=~\"$service\",area=\"heap\"})","legendFormat":"{{instance}} heap committed","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "GC pause time and count",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 7,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 20
+      },
+      "targets": [
+        {"refId":"A","expr":"sum by (instance) (rate(jvm_gc_pause_seconds_sum{service_name=~\"$service\"}[$__rate_interval]))","legendFormat":"{{instance}} pause seconds/s","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"B","expr":"sum by (instance) (rate(jvm_gc_pause_seconds_count{service_name=~\"$service\"}[$__rate_interval]))","legendFormat":"{{instance}} pauses/s","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Hikari connection pool",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 8,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 28
+      },
+      "targets": [
+        {"refId":"A","expr":"hikaricp_connections_active{service_name=~\"$service\"}","legendFormat":"{{instance}} active","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"B","expr":"hikaricp_connections_max{service_name=~\"$service\"}","legendFormat":"{{instance}} max","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"C","expr":"hikaricp_connections_pending{service_name=~\"$service\"}","legendFormat":"{{instance}} pending","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    }
+  ]
+}

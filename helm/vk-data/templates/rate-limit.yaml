@@ -1,0 +1,83 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: sd-rate-limit
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector:
+    app: sd-rate-limit
+  ports:
+    - name: valkey
+      port: 6379
+      targetPort: valkey
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sd-rate-limit
+  namespace: {{ .Release.Namespace }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: sd-rate-limit
+  template:
+    metadata:
+      labels:
+        app: sd-rate-limit
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: valkey
+          image: valkey/valkey:9.2.2@sha256:1789cb9924bde095461d6d1f4543deefa5929aaff7808a86f4b8f0f275a60b91
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          ports:
+            - name: valkey
+              containerPort: 6379
+          env:
+            - name: VALKEY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.data.valkeySecret | quote }}
+                  key: password
+          command: [/bin/sh, -ec]
+          args:
+            - |
+              umask 077
+              hash=$(printf '%s' "$VALKEY_PASSWORD" | sha256sum)
+              printf 'user default on #%s ~* -@all +auth +ping +select +client|setinfo +eval +exists +incrby +expireat +incr +expire\n' "${hash%% *}" > /run/valkey/users.acl
+              unset VALKEY_PASSWORD
+              exec valkey-server --port 6379 --dir /run/valkey --aclfile /run/valkey/users.acl \
+                --save '' --appendonly no --maxmemory 64mb --maxmemory-policy noeviction
+          resources:
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {cpu: 250m, memory: 128Mi}
+          readinessProbe:
+            exec:
+              command: [/bin/sh, -ec, 'test "$(VALKEYCLI_AUTH="$VALKEY_PASSWORD" valkey-cli PING)" = PONG']
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: valkey
+            periodSeconds: 10
+          volumeMounts:
+            - name: runtime
+              mountPath: /run/valkey
+      volumes:
+        - name: runtime
+          emptyDir:
+            sizeLimit: 2Mi

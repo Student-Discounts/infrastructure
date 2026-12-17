@@ -1,0 +1,216 @@
+{
+  "uid": "sd-traces",
+  "title": "Student Discounts / Traces, logs and browser",
+  "tags": [
+    "student-discounts"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 41,
+  "version": 1,
+  "editable": false,
+  "refresh": "30s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "service",
+        "label": "Service",
+        "type": "custom",
+        "query": "auth,submission,moderation,media,catalog,search,gateway,web",
+        "refresh": 1,
+        "includeAll": true,
+        "allValue": "auth|submission|moderation|media|catalog|search|gateway|web",
+        "multi": true,
+        "current": {
+          "text": "All",
+          "value": "$__all",
+          "selected": true
+        },
+        "options": []
+      },
+      {
+        "name": "severity",
+        "label": "Severity",
+        "type": "custom",
+        "query": "TRACE,DEBUG,INFO,WARN,WARNING,ERROR,FATAL",
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "current": {
+          "text": "All",
+          "value": "$__all",
+          "selected": true
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "title": "Correlation",
+      "type": "text",
+      "options": {
+        "mode": "markdown",
+        "content": "Kong starts trusted server traces. Browser spans are separate traces: select **backend.trace_id** on an API span to open the server trace. Logs with `trace_id` link to Tempo from log details. Browser signals are untrusted and do not drive alerts."
+      },
+      "id": 1,
+      "gridPos": {
+        "h": 4,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+      ]
+    },
+    {
+      "title": "Server traces by service",
+      "type": "table",
+      "datasource": {
+        "type": "tempo",
+        "uid": "sd-tempo"
+      },
+      "description": "Use the trace ID to open the trace in Tempo.",
+      "options": {
+        "showHeader": true
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "id": 2,
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 0,
+        "y": 4
+      },
+      "targets": [
+        {"refId":"A","query":"{ resource.service.name =~ \"$service\" && resource.service.name != \"web\" }","queryType":"traceql","tableType":"spans","limit":50,"spss":4,"datasource":{"type":"tempo","uid":"sd-tempo"}}
+      ]
+    },
+    {
+      "title": "Workflow Kafka spans",
+      "type": "table",
+      "datasource": {
+        "type": "tempo",
+        "uid": "sd-tempo"
+      },
+      "description": "",
+      "options": {
+        "showHeader": true
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "id": 3,
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 12,
+        "y": 4
+      },
+      "targets": [
+        {"refId":"A","query":"{ span.messaging.destination.name =~ \"submission\\..*|moderation\\..*|catalog\\..*\" }","queryType":"traceql","tableType":"spans","limit":50,"spss":4,"datasource":{"type":"tempo","uid":"sd-tempo"}}
+      ]
+    },
+    {
+      "title": "Correlated operational logs",
+      "type": "logs",
+      "datasource": {
+        "type": "loki",
+        "uid": "sd-loki"
+      },
+      "options": {
+        "dedupStrategy": "none",
+        "showDetails": true,
+        "showTime": true,
+        "sortOrder": "Descending"
+      },
+      "id": 4,
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 0,
+        "y": 14
+      },
+      "targets": [
+        {"refId":"A","expr":"{service_name=~\"$service\"} | severity_text=~\"$severity\"","queryType":"range","datasource":{"type":"loki","uid":"sd-loki"}}
+      ]
+    },
+    {
+      "title": "Browser navigation and classified errors",
+      "type": "table",
+      "datasource": {
+        "type": "tempo",
+        "uid": "sd-tempo"
+      },
+      "description": "",
+      "options": {
+        "showHeader": true
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "id": 5,
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 12,
+        "y": 14
+      },
+      "targets": [
+        {"refId":"A","query":"{ resource.service.name = \"web\" && (name = \"web.navigation\" || name = \"web.error\") } | select(span.http.route, span.kind)","queryType":"traceql","tableType":"spans","limit":50,"spss":4,"datasource":{"type":"tempo","uid":"sd-tempo"}}
+      ]
+    },
+    {
+      "title": "Browser API → server trace reference",
+      "type": "table",
+      "datasource": {
+        "type": "tempo",
+        "uid": "sd-tempo"
+      },
+      "description": "IDs are returned by the gateway; sampled-out server traces may not be retained.",
+      "options": {
+        "showHeader": true
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(span\\.)?backend\\.trace_id$/"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open the separate gateway/backend trace",
+                    "url": "/explore?schemaVersion=1&panes=%7B%22trace%22%3A%7B%22datasource%22%3A%22sd-tempo%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22sd-tempo%22%7D%2C%22queryType%22%3A%22traceId%22%2C%22query%22%3A%22${__value.raw}%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-1h%22%2C%22to%22%3A%22now%22%7D%7D%7D",
+                    "targetBlank": true
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "id": 6,
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 24
+      },
+      "targets": [
+        {"refId":"A","query":"{ resource.service.name = \"web\" && name = \"web.api\" } | select(span.backend.trace_id, span.http.request.method, span.http.response.status_code, span.error.type)","queryType":"traceql","tableType":"spans","limit":50,"spss":4,"datasource":{"type":"tempo","uid":"sd-tempo"}}
+      ]
+    }
+  ]
+}

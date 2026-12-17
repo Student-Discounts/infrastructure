@@ -1,0 +1,74 @@
+{{- $appNamespace := include "sdobs.appNamespace" . -}}
+{{- $rbacName := printf "%s-%s" .Release.Namespace .Release.Name -}}
+{{- range $name := list "prometheus" "kube-state-metrics" }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "sdobs.labels" $name | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $rbacName }}-{{ $name }}
+rules:
+  - apiGroups: ['']
+    resources: [nodes]
+    verbs: [list, watch]
+  {{- if eq $name "prometheus" }}
+  # Direct, authenticated Kubelet scrapes do not require nodes/proxy.
+  - apiGroups: ['']
+    resources: [nodes/metrics]
+    verbs: [get]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $rbacName }}-{{ $name }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $rbacName }}-{{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $.Release.Namespace }}
+{{- range $namespace := uniq (list $appNamespace $.Release.Namespace) }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $rbacName }}-{{ $name }}
+  namespace: {{ $namespace }}
+rules:
+  - apiGroups: ['']
+    resources:
+      - pods
+      {{- if eq $name "kube-state-metrics" }}
+      - persistentvolumeclaims
+      {{- end }}
+    verbs: [list, watch]
+  {{- if eq $name "kube-state-metrics" }}
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets]
+    verbs: [list, watch]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $rbacName }}-{{ $name }}
+  namespace: {{ $namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $rbacName }}-{{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+{{- end }}

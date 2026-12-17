@@ -23,6 +23,7 @@ from email.message import Message
 
 GATEWAY = os.environ.get('GATEWAY_URL', 'http://localhost:8000').rstrip('/')
 WEB = os.environ.get('WEB_URL', 'http://localhost:5173').rstrip('/')
+KUBE_CONTEXT = os.environ.get('SD_MINIKUBE_PROFILE', 'sd-first')
 RUN_ID = uuid.uuid4().hex
 POLL_TIMEOUT = 60
 REQUEST_TIMEOUT = 10
@@ -158,7 +159,7 @@ def new_user(name):
 
 def kubectl(*args):
     try:
-        result = subprocess.run(['kubectl', '--context', 'sd-first', '-n', 'sd-first', *args],
+        result = subprocess.run(['kubectl', '--context', KUBE_CONTEXT, '-n', 'sd-first', *args],
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=ROLLOUT_TIMEOUT + 5)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise SmokeError(f'kubectl {" ".join(args)}: {type(error).__name__}') from None

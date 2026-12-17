@@ -1,0 +1,94 @@
+{{- $prod := eq .Values.profile "prod" -}}
+{{- $prometheus := .Files.Get "files/config/prometheus.yml" | fromYaml -}}
+{{- $loki := .Files.Get "files/config/loki.yaml" | fromYaml -}}
+{{- $tempo := .Files.Get "files/config/tempo.yaml" | fromYaml -}}
+{{- if $prod -}}
+  {{- if eq .Values.loki.s3.bucket .Values.tempo.s3.bucket -}}
+    {{- fail "Loki and Tempo must use distinct buckets" -}}
+  {{- end -}}
+  {{- $_ := set $prometheus "storage" (dict "tsdb" (dict "out_of_order_time_window" "2m")) -}}
+  {{- $_ := unset $loki.storage_config "filesystem" -}}
+  {{- $_ := set $loki.storage_config "aws" (dict "endpoint" (trimPrefix "https://" .Values.loki.s3.endpoint) "bucketnames" .Values.loki.s3.bucket "region" .Values.loki.s3.region "s3forcepathstyle" true "insecure" false "access_key_id" "${AWS_ACCESS_KEY_ID}" "secret_access_key" "${AWS_SECRET_ACCESS_KEY}") -}}
+  {{- $_ := set (first $loki.schema_config.configs) "object_store" "s3" -}}
+  {{- $_ := set $loki.compactor "delete_request_store" "s3" -}}
+  {{- $_ := set $loki.limits_config "retention_period" "168h" -}}
+  {{- $_ := set $loki.ingester.wal "enabled" true -}}
+  {{- $_ := unset $tempo.storage.trace "local" -}}
+  {{- $_ := set $tempo.storage.trace "backend" "s3" -}}
+  {{- $_ := set $tempo.storage.trace "s3" (dict "endpoint" (trimPrefix "https://" .Values.tempo.s3.endpoint) "bucket" .Values.tempo.s3.bucket "region" .Values.tempo.s3.region "forcepathstyle" true "insecure" false "access_key" "${AWS_ACCESS_KEY_ID}" "secret_key" "${AWS_SECRET_ACCESS_KEY}") -}}
+  {{- $_ := set $tempo.compactor.compaction "block_retention" "72h" -}}
+{{- end -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-collector
+data:
+  collector.yaml: |-
+    {{- .Files.Get "files/config/collector.yaml" | nindent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus
+data:
+  prometheus.yml: |-
+    {{- toYaml $prometheus | nindent 4 }}
+  scrape-kubernetes.yml: |-
+    scrape_configs:
+    {{- tpl (.Files.Get "files/config/scrape-kubernetes.yml") . | nindent 4 }}
+  alerts.yml: |-
+    {{- .Files.Get "files/rules/alerts.yml" | nindent 4 }}
+  {{- if $prod }}
+  alertmanager-targets.json: '[{"targets":["alertmanager:9093"]}]'
+  {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: loki
+data:
+  loki.yaml: |-
+    {{- toYaml $loki | nindent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tempo
+data:
+  tempo.yaml: |-
+    {{- toYaml $tempo | nindent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-provisioning
+data:
+  datasources.yaml: |-
+    {{- .Files.Get "files/config/datasources.yaml" | nindent 4 }}
+  dashboards.yaml: |-
+    {{- .Files.Get "files/config/dashboards.yaml" | nindent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboards
+data:
+  {{- (.Files.Glob "files/dashboards/*.json").AsConfig | nindent 2 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: blackbox
+data:
+  blackbox.yml: |-
+    {{- .Files.Get "files/config/blackbox.yml" | nindent 4 }}
+{{- if $prod }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alertmanager
+data:
+  alertmanager.yml: |-
+    {{- .Files.Get "files/config/alertmanager.yml" | nindent 4 }}
+{{- end }}

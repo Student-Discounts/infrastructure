@@ -1,0 +1,462 @@
+{
+  "uid": "sd-kubernetes",
+  "title": "Student Discounts / Kubernetes and dependencies",
+  "tags": [
+    "student-discounts"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 41,
+  "version": 1,
+  "editable": false,
+  "refresh": "30s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "templating": {
+    "list": []
+  },
+  "panels": [
+    {
+      "title": "Profile availability",
+      "type": "text",
+      "options": {
+        "mode": "markdown",
+        "content": "Kubernetes metrics require cluster mode. CNPG/Strimzi queries and Valkey readiness are production-only; they show No data in local profiles. No database statement text is collected."
+      },
+      "id": 1,
+      "gridPos": {
+        "h": 4,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+      ]
+    },
+    {
+      "title": "Deployments ready and desired",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 2,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 4
+      },
+      "targets": [
+        {"refId":"A","expr":"kube_deployment_status_replicas_available{namespace=~\"sd-first|sd-prod|sd-observability\"}","legendFormat":"{{namespace}}/{{deployment}} ready","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"B","expr":"kube_deployment_spec_replicas{namespace=~\"sd-first|sd-prod|sd-observability\"}","legendFormat":"{{namespace}}/{{deployment}} desired","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Container restarts",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 3,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 4
+      },
+      "targets": [
+        {"refId":"A","expr":"sum by (namespace,pod) (increase(kube_pod_container_status_restarts_total[15m]))","legendFormat":"{{namespace}}/{{pod}}","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Node CPU",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "cores"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 4,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 12
+      },
+      "targets": [
+        {"refId":"A","expr":"sum by (instance) (rate(container_cpu_usage_seconds_total{job=\"kubelet-cadvisor\",id=\"/\"}[$__rate_interval]))","legendFormat":"{{instance}}","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Node memory",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 5,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 12
+      },
+      "targets": [
+        {"refId":"A","expr":"max by (instance) (container_memory_working_set_bytes{job=\"kubelet-cadvisor\",id=\"/\"})","legendFormat":"{{instance}}","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "PVC used and capacity",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 6,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 20
+      },
+      "targets": [
+        {"refId":"A","expr":"max by (namespace,persistentvolumeclaim) (kubelet_volume_stats_used_bytes)","legendFormat":"{{namespace}}/{{persistentvolumeclaim}} used","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"B","expr":"max by (namespace,persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes)","legendFormat":"{{namespace}}/{{persistentvolumeclaim}} capacity","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "PostgreSQL connections and locks",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 7,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 20
+      },
+      "targets": [
+        {"refId":"A","expr":"sum by (pod) (cnpg_pg_stat_database_numbackends)","legendFormat":"{{pod}} connections","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"B","expr":"sum by (pod) (cnpg_pg_locks_count)","legendFormat":"{{pod}} locks","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "PostgreSQL mean statement execution time",
+      "description": "Aggregate execution time divided by call count; not end-to-end JDBC latency.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 8,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 28
+      },
+      "targets": [
+        {"refId":"A","expr":"sum by (pod) (rate(cnpg_sd_statements_total_seconds[$__rate_interval])) / sum by (pod) (rate(cnpg_sd_statements_calls[$__rate_interval]))","legendFormat":"{{pod}}","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "PostgreSQL calls from slow-mean fingerprints",
+      "description": "Counts calls for SQL fingerprints with a running mean of at least one second, not individual slow executions.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 9,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 28
+      },
+      "targets": [
+        {"refId":"A","expr":"sum by (pod) (cnpg_sd_statements_calls_from_statements_with_slow_mean)","legendFormat":"{{pod}}","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Schema Registry and Valkey available replicas",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 10,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 36
+      },
+      "targets": [
+        {"refId":"A","expr":"kube_deployment_status_replicas_available{deployment=~\"schema-registry|sd-rate-limit\"}","legendFormat":"{{namespace}}/{{deployment}}","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Collector queue size and capacity",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 11,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 36
+      },
+      "targets": [
+        {"refId":"A","expr":"otelcol_exporter_queue_size","legendFormat":"{{instance}} {{exporter}} queued","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"B","expr":"otelcol_exporter_queue_capacity","legendFormat":"{{instance}} {{exporter}} capacity","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Collector sends / failures / drops",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 12,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 44
+      },
+      "targets": [
+        {"refId":"A","expr":"sum by (__name__,exporter) (rate({__name__=~\"otelcol_exporter_(sent|send_failed|enqueue_failed)_(spans|metric_points|log_records)(_total)?\"}[$__rate_interval]))","legendFormat":"{{__name__}} {{exporter}}","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Scrape health",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 13,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 44
+      },
+      "targets": [
+        {"refId":"A","expr":"up{job=~\"gateway|web|cnpg|kafka|kafka-exporter|otel-collector|edge-probe\"}","legendFormat":"{{job}} {{instance}}","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    }
+  ]
+}

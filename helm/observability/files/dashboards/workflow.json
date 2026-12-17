@@ -1,0 +1,470 @@
+{
+  "uid": "sd-workflow",
+  "title": "Student Discounts / Submission, moderation and delivery",
+  "tags": [
+    "student-discounts"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 41,
+  "version": 1,
+  "editable": false,
+  "refresh": "30s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "templating": {
+    "list": []
+  },
+  "panels": [
+    {
+      "title": "Queue semantics",
+      "type": "text",
+      "options": {
+        "mode": "markdown",
+        "content": "Outbox ages measure committed work not yet delivered. Moderation queue age is measured since the oldest pending immutable version was submitted. Decision ratios use confirmed outcomes over 24 hours; absent denominators are not zero. Kafka consumer lag is a count, not the age of the oldest Kafka record."
+      },
+      "id": 1,
+      "gridPos": {
+        "h": 4,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+      ]
+    },
+    {
+      "title": "Submission work",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 2,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 4
+      },
+      "targets": [
+        {"refId":"A","expr":"submission_validation_pending","legendFormat":"Validation","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"B","expr":"submission_outbox_pending","legendFormat":"Outbox","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Submission ages",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 3,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 4
+      },
+      "targets": [
+        {"refId":"A","expr":"submission_validation_oldest_age_seconds","legendFormat":"Validation","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"B","expr":"submission_outbox_oldest_age_seconds","legendFormat":"Outbox","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Submission failures",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 4,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 12
+      },
+      "targets": [
+        {"refId":"A","expr":"sum by (__name__) (increase({__name__=~\"submission_(validation|outbox)_failures_total\"}[$__rate_interval]))","legendFormat":"{{__name__}}","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Moderation queues and open complaints",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 5,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 12
+      },
+      "targets": [
+        {"refId":"A","expr":"moderation_queue_pending","legendFormat":"Pending review","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"B","expr":"moderation_commands_pending","legendFormat":"Commands","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"C","expr":"moderation_outbox_pending","legendFormat":"Outbox","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"D","expr":"moderation_reports_open","legendFormat":"Complaints open","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Moderation ages",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 6,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 20
+      },
+      "targets": [
+        {"refId":"A","expr":"moderation_queue_oldest_seconds","legendFormat":"Oldest immutable version","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"B","expr":"moderation_commands_oldest_seconds","legendFormat":"Oldest command","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"C","expr":"moderation_outbox_oldest_seconds","legendFormat":"Oldest outbox item","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"D","expr":"moderation_decisions_window_median_seconds","legendFormat":"Median decision time (24h)","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Moderation decisions with reason / returned",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 7,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 20
+      },
+      "targets": [
+        {"refId":"A","expr":"moderation_decisions_window_with_reason / ignoring(__name__) (moderation_decisions_window_total > 0)","legendFormat":"With reason","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"B","expr":"moderation_decisions_window_returned / ignoring(__name__) (moderation_decisions_window_total > 0)","legendFormat":"Returned","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Confirmed moderation decisions (24h)",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 8,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 28
+      },
+      "targets": [
+        {"refId":"A","expr":"moderation_decisions_window_total","legendFormat":"Confirmed decisions","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Media jobs and outbox",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 9,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 28
+      },
+      "targets": [
+        {"refId":"A","expr":"media_jobs_pending","legendFormat":"Quarantine/processing jobs","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"B","expr":"media_outbox_pending","legendFormat":"Outbox","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Media job and outbox ages",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 10,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 36
+      },
+      "targets": [
+        {"refId":"B","expr":"media_jobs_oldest_age_seconds","legendFormat":"Oldest upload awaiting processing outcome","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"A","expr":"media_outbox_oldest_age_seconds","legendFormat":"Oldest unsent event","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Kafka consumer lag",
+      "description": "Production Kafka Exporter only; not available in local profiles.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 11,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 36
+      },
+      "targets": [
+        {"refId":"A","expr":"sum by (consumergroup,topic) (kafka_consumergroup_lag)","legendFormat":"{{consumergroup}} {{topic}}","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Under-replicated Kafka partitions",
+      "description": "Production Strimzi JMX metrics only.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 12,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 44
+      },
+      "targets": [
+        {"refId":"A","expr":"kafka_server_replicamanager_underreplicatedpartitions","legendFormat":"{{pod}}","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    },
+    {
+      "title": "Dead-letter deliveries",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sd-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 13,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 44
+      },
+      "targets": [
+        {"refId":"A","expr":"increase(submission_workflow_dlt_published_total[$__rate_interval])","legendFormat":"Submission","datasource":{"type":"prometheus","uid":"sd-prometheus"}},
+        {"refId":"B","expr":"increase(moderation_consumer_dlt_published_total[$__rate_interval])","legendFormat":"Moderation","datasource":{"type":"prometheus","uid":"sd-prometheus"}}
+      ]
+    }
+  ]
+}

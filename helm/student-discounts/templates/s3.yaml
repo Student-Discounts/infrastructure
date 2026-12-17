@@ -1,3 +1,4 @@
+{{- if eq .Values.profile "dev" -}}
 {{ include "sd.service" (dict "name" "s3" "port" 9000 "portName" "http") }}
 ---
 {{ include "sd.pvc" (dict "name" "s3" "size" "2Gi") }}
@@ -37,3 +38,4 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: s3
+{{- end }}

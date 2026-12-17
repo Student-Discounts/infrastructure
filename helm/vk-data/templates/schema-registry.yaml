@@ -1,0 +1,132 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: schema-registry
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector:
+    app: schema-registry
+  ports:
+    - name: http
+      port: 8081
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: schema-registry
+  namespace: {{ .Release.Namespace }}
+spec:
+  replicas: 2
+  strategy:
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: schema-registry
+  template:
+    metadata:
+      labels:
+        app: schema-registry
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app: schema-registry
+      containers:
+        - name: schema-registry
+          image: confluentinc/cp-schema-registry:8.0.5@sha256:cee9c47e04ea822b2c4027121f86a2edd418d9af14a879ee8ee1ae8278efff08
+          ports:
+            - name: http
+              containerPort: 8081
+          env:
+            # Schema Registry followers forward writes directly to the elected leader.
+            - name: SCHEMA_REGISTRY_HOST_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: SCHEMA_REGISTRY_LISTENERS
+              value: http://0.0.0.0:8081
+            - name: SCHEMA_REGISTRY_SCHEMA_REGISTRY_GROUP_ID
+              value: schema-registry
+            - name: SCHEMA_REGISTRY_KAFKASTORE_GROUP_ID
+              value: schema-registry-store
+            - name: SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS
+              value: SSL://sd-kafka-kafka-bootstrap.sd-prod.svc:9093
+            - name: SCHEMA_REGISTRY_KAFKASTORE_SECURITY_PROTOCOL
+              value: SSL
+            - name: SCHEMA_REGISTRY_KAFKASTORE_TOPIC_REPLICATION_FACTOR
+              value: '3'
+            - name: SCHEMA_REGISTRY_KAFKASTORE_SSL_KEYSTORE_TYPE
+              value: PKCS12
+            - name: SCHEMA_REGISTRY_KAFKASTORE_SSL_KEYSTORE_LOCATION
+              value: /run/kafka/user/user.p12
+            - name: SCHEMA_REGISTRY_KAFKASTORE_SSL_KEYSTORE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: sd-kafka-registry
+                  key: user.password
+            - name: SCHEMA_REGISTRY_KAFKASTORE_SSL_KEY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: sd-kafka-registry
+                  key: user.password
+            - name: SCHEMA_REGISTRY_KAFKASTORE_SSL_TRUSTSTORE_TYPE
+              value: PKCS12
+            - name: SCHEMA_REGISTRY_KAFKASTORE_SSL_TRUSTSTORE_LOCATION
+              value: /run/kafka/ca/ca.p12
+            - name: SCHEMA_REGISTRY_KAFKASTORE_SSL_TRUSTSTORE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: sd-kafka-cluster-ca-cert
+                  key: ca.password
+            - name: SCHEMA_REGISTRY_HEAP_OPTS
+              value: -Xms64m -Xmx256m -XX:ActiveProcessorCount=2
+          resources:
+            requests: {cpu: 150m, memory: 512Mi}
+            limits: {cpu: '1', memory: 768Mi}
+          startupProbe:
+            httpGet: {path: /subjects, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /subjects, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /, port: http}
+            periodSeconds: 10
+          volumeMounts:
+            - name: kafka-user
+              mountPath: /run/kafka/user
+              readOnly: true
+            - name: kafka-ca
+              mountPath: /run/kafka/ca
+              readOnly: true
+      volumes:
+        - name: kafka-user
+          secret:
+            secretName: sd-kafka-registry
+            items:
+              - {key: user.p12, path: user.p12}
+        - name: kafka-ca
+          secret:
+            secretName: sd-kafka-cluster-ca-cert
+            items:
+              - {key: ca.p12, path: ca.p12}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: schema-registry
+  namespace: {{ .Release.Namespace }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: schema-registry

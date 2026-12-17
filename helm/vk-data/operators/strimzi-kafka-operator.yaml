@@ -1,0 +1,6 @@
+watchNamespaces: [sd-prod]
+# Own all Kafka ingress/egress here; generated policies allow unrestricted metric scrapes.
+generateNetworkPolicy: false
+resources:
+  requests: {cpu: 200m, memory: 384Mi}
+  limits: {cpu: '1', memory: 512Mi}

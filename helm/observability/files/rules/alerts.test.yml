@@ -1,0 +1,73 @@
+rule_files: [alerts.yml]
+evaluation_interval: 30s
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'probe_success{job="edge-probe"}'
+        values: '1x42'
+      - series: 'kong_http_requests_total{service="catalog",code="200"}'
+        values: '0x8 20+20x34'
+      - series: 'kong_http_requests_total{service="catalog",code="500"}'
+        values: '0x8 10+10x16 170x16'
+    alert_rule_test:
+      - {eval_time: 8m, alertname: GatewayServerErrorRatio, exp_alerts: []}
+      - eval_time: 19m
+        alertname: GatewayServerErrorRatio
+        exp_alerts:
+          - exp_labels: {service: catalog, severity: warning}
+            exp_annotations: {summary: "Gateway 5xx above 2% for catalog"}
+      - {eval_time: 35m, alertname: GatewayServerErrorRatio, exp_alerts: []}
+      - {eval_time: 8m, alertname: EdgeProbeUnavailable, exp_alerts: []}
+  - interval: 1m
+    input_series:
+      - series: 'kafka_consumergroup_lag{consumergroup="search",topic="catalog.search.events",partition="0"}'
+        values: '0+12x30 360x20'
+      - series: 'moderation_outbox_oldest_seconds{service_name="moderation"}'
+        values: '0+20x33 0x14'
+    alert_rule_test:
+      - {eval_time: 14m, alertname: KafkaLagGrowing, exp_alerts: []}
+      - eval_time: 25m
+        alertname: KafkaLagGrowing
+        exp_alerts:
+          - exp_labels: {consumergroup: search, topic: catalog.search.events, severity: warning}
+            exp_annotations: {summary: "Consumer lag above 100 and growing: search / catalog.search.events"}
+      - {eval_time: 44m, alertname: KafkaLagGrowing, exp_alerts: []}
+      - eval_time: 27m
+        alertname: WorkflowOutboxOld
+        exp_alerts:
+          - exp_labels: {service_name: moderation, severity: warning}
+            exp_annotations: {summary: "Oldest unsent outbox item >5 minutes: moderation"}
+      - {eval_time: 36m, alertname: WorkflowOutboxOld, exp_alerts: []}
+  - interval: 1m
+    input_series:
+      - series: 'process_uptime_seconds{service_name="auth",job="auth",instance="auth-1"}'
+        values: '1x12'
+      - series: 'process_uptime_seconds{service_name="submission",job="submission",instance="submission-1"}'
+        values: '1x12'
+      - series: 'process_uptime_seconds{service_name="moderation",job="moderation",instance="moderation-1"}'
+        values: '1x12'
+      - series: 'process_uptime_seconds{service_name="media",job="media",instance="media-1"}'
+        values: '1x12'
+      - series: 'process_uptime_seconds{service_name="catalog",job="catalog",instance="catalog-1"}'
+        values: '1x12'
+      - series: 'up{job="gateway",instance="gateway:8100"}'
+        values: '1x12'
+      - series: 'up{job="otel-collector",instance="otel-collector:8888"}'
+        values: '1x12'
+    alert_rule_test:
+      - {eval_time: 4m, alertname: JvmTelemetryMissing, exp_alerts: []}
+      - eval_time: 6m
+        alertname: JvmTelemetryMissing
+        exp_alerts:
+          - exp_labels: {service_name: search, severity: warning}
+            exp_annotations: {summary: "JVM telemetry stopped: search"}
+      - eval_time: 6m
+        alertname: EdgeProbeUnavailable
+        exp_alerts:
+          - exp_labels: {job: edge-probe, severity: critical}
+            exp_annotations: {summary: "In-cluster Web → Gateway → Auth JWKS probe failed or is missing"}
+      - eval_time: 6m
+        alertname: TelemetryScrapeMissing
+        exp_alerts:
+          - exp_labels: {job: web, severity: warning}
+            exp_annotations: {summary: "A required telemetry target is down or missing"}

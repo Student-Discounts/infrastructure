@@ -1,31 +1,35 @@
-{{- $imageTag := required "imageTag is required" .Values.imageTag -}}
+{{- $root := . -}}
+{{- $prod := eq .Values.profile "prod" -}}
+{{- $settings := .Values.production -}}
+{{- $origin := .Values.publicOrigin -}}
 {{- $seniorEmail := required "seniorEmail is required" .Values.seniorEmail -}}
-{{- $issuer := "http://localhost:8000" -}}
+{{- $issuer := ternary $origin "http://localhost:8000" $prod -}}
+{{- $broker := ternary "sd-kafka-kafka-bootstrap.sd-prod.svc:9093" "kafka:29092" $prod -}}
 {{- $jwks := "http://auth:8080/.well-known/jwks.json" -}}
 {{- $registry := "http://schema-registry:8081" -}}
 {{- $readiness := "/actuator/health/readiness" -}}
 {{- $apps := list
   (dict "name" "auth" "port" 8080 "path" "/.well-known/jwks.json" "dbPrefix" "SD_AUTH" "env" (dict
     "SD_AUTH_ISSUER" $issuer
-    "SD_AUTH_CORS_ORIGINS" "http://localhost:5173"
+    "SD_AUTH_CORS_ORIGINS" $origin
     "SD_AUTH_SENIOR_MODERATORS" $seniorEmail
     "SD_AUTH_API_DOCS_ENABLED" "false"
     "SPRING_APPLICATION_JSON" `{"sd":{"auth":{"jwt":{"private-key":"file:/run/sd-auth/private.pem","public-key":"file:/run/sd-auth/public.pem"}}}}`))
   (dict "name" "submission" "port" 8081 "path" $readiness "dbPrefix" "SD_SUBMISSION" "env" (dict
-    "SD_SUBMISSION_KAFKA_BOOTSTRAP_SERVERS" "kafka:29092"
+    "SD_SUBMISSION_KAFKA_BOOTSTRAP_SERVERS" $broker
     "SD_SUBMISSION_AUTH_ISSUER" $issuer
     "SD_SUBMISSION_AUTH_JWK_SET_URI" $jwks
     "SD_SUBMISSION_CATALOG_BASE_URL" "http://catalog:8084"
     "SD_SUBMISSION_MEDIA_BASE_URL" "http://media:8083"
     "SD_SUBMISSION_GEO_BASE_URL" "http://geo-fixture:8080"
-    "SD_SUBMISSION_CORS_ALLOWED_ORIGINS" "http://localhost:5173")
+    "SD_SUBMISSION_CORS_ALLOWED_ORIGINS" $origin)
     "secrets" (dict "SD_SUBMISSION_MEDIA_SERVICE_TOKEN" "media-token"))
   (dict "name" "moderation" "port" 8082 "path" $readiness "dbPrefix" "SD_MODERATION" "env" (dict
-    "SD_MODERATION_KAFKA_BOOTSTRAP_SERVERS" "kafka:29092"
+    "SD_MODERATION_KAFKA_BOOTSTRAP_SERVERS" $broker
     "SD_MODERATION_AUTH_ISSUER" $issuer
     "SD_MODERATION_AUTH_JWK_SET_URI" $jwks))
   (dict "name" "media" "port" 8083 "path" $readiness "dbPrefix" "SD_MEDIA" "env" (dict
-    "SD_MEDIA_KAFKA_BOOTSTRAP_SERVERS" "kafka:29092"
+    "SD_MEDIA_KAFKA_BOOTSTRAP_SERVERS" $broker
     "SD_MEDIA_AUTH_ISSUER" $issuer
     "SD_MEDIA_AUTH_JWK_SET_URI" $jwks
     "SD_MEDIA_S3_ENDPOINT" "http://s3:9000"
@@ -37,20 +41,50 @@
   (dict "name" "catalog" "port" 8084 "path" "/actuator/health" "dbPrefix" "CATALOG" "env" (dict
     "CATALOG_BIND_ADDRESS" "0.0.0.0"
     "CATALOG_PORT" "8084"
-    "CATALOG_KAFKA_BOOTSTRAP_SERVERS" "kafka:29092"
+    "CATALOG_KAFKA_BOOTSTRAP_SERVERS" $broker
     "CATALOG_SCHEMA_REGISTRY_URL" $registry
     "CATALOG_SUBMISSION_ENABLED" "true"
     "CATALOG_WORKFLOW_DELIVERY_ENABLED" "true"
     "CATALOG_SEARCH_DELIVERY_ENABLED" "true"))
   (dict "name" "search" "port" 8085 "path" "/actuator/health" "dbPrefix" "SEARCH" "env" (dict
     "SERVER_PORT" "8085"
-    "SEARCH_DB_HOST" "search-db"
-    "SEARCH_DB_PORT" "5432"
-    "SEARCH_DB_NAME" "search"
-    "SEARCH_KAFKA_BOOTSTRAP_SERVERS" "kafka:29092"
+    "SEARCH_KAFKA_BOOTSTRAP_SERVERS" $broker
     "SEARCH_SCHEMA_REGISTRY_URL" $registry))
 -}}
 {{- range $app := $apps }}
+{{- $replicas := int (default 1 (get $root.Values.replicas $app.name)) -}}
+{{- $kafka := and $prod (ne $app.name "auth") -}}
+{{- $dbSecret := "" -}}
+{{- $dbURL := printf "jdbc:postgresql://%s-db:5432/%s" $app.name $app.name -}}
+{{- $urlEnv := ternary "SPRING_DATASOURCE_URL" (printf "%s_DB_URL" $app.dbPrefix) (eq $app.name "search") -}}
+{{- $appSecrets := default (dict) $app.secrets -}}
+{{- $appSecretName := ternary $settings.mediaTokenSecret "sd-first-secrets" $prod -}}
+{{- if $prod -}}
+  {{- $dbSecret = get $root.Values.data.databaseSecrets $app.name -}}
+  {{- $dbURL = printf "jdbc:postgresql://sd-postgres-rw.sd-prod.svc:5432/%s?sslmode=verify-full&sslrootcert=/run/sd-postgres/ca.crt" $app.name -}}
+  {{- if eq $app.name "submission" -}}
+    {{- $_ := set $app.env "SD_SUBMISSION_GEO_BASE_URL" $settings.geoURL -}}
+    {{- $_ := set $app.env "SD_SUBMISSION_LOCAL_TOPICS_ENABLED" "false" -}}
+    {{- with $settings.organizationsURL }}{{ $_ := set $app.env "SD_SUBMISSION_ORGANIZATIONS_BASE_URL" . }}{{ end -}}
+  {{- else if eq $app.name "media" -}}
+    {{- $_ := set $app.env "SD_MEDIA_S3_ENDPOINT" $settings.media.endpoint -}}
+    {{- $_ := set $app.env "SD_MEDIA_S3_BUCKET" $settings.media.bucket -}}
+    {{- $_ := set $app.env "SD_MEDIA_S3_REGION" $settings.media.region -}}
+    {{- $_ := set $app.env "SD_MEDIA_S3_CREATE_BUCKET" "false" -}}
+    {{- $_ := unset $appSecrets "SD_MEDIA_S3_ACCESS_KEY" -}}
+    {{- $_ := unset $appSecrets "SD_MEDIA_S3_SECRET_KEY" -}}
+  {{- else if eq $app.name "moderation" -}}
+    {{- $_ := set $app.env "SD_MODERATION_LOCAL_TOPICS_ENABLED" "false" -}}
+  {{- else if and (eq $app.name "catalog") (hasKey $settings "searchPublisherEnabled") -}}
+    {{- $_ := set $app.env "CATALOG_SEARCH_DELIVERY_ENABLED" ($settings.searchPublisherEnabled | toString) -}}
+  {{- else if eq $app.name "auth" -}}
+    {{- with $settings.studentStatusURL }}{{ $_ := set $app.env "SD_AUTH_STUDENT_STATUS_URL" . }}{{ end -}}
+  {{- end -}}
+{{- end }}
+{{- if gt $replicas 1 }}
+---
+{{ include "sd.replicaBudget" $app.name }}
+{{- end }}
 ---
 {{ include "sd.service" (dict "name" $app.name "port" $app.port "portName" "http") }}
 ---
@@ -59,9 +93,7 @@ kind: Deployment
 metadata:
   name: {{ $app.name }}
 spec:
-  replicas: 1
-  strategy:
-    type: Recreate
+  {{- include "sd.replicatedStrategy" (dict "replicas" $replicas) | nindent 2 }}
   selector:
     matchLabels:
       app: {{ $app.name }}
@@ -69,8 +101,18 @@ spec:
     metadata:
       labels:
         app: {{ $app.name }}
+        sd.student-discounts/workload: {{ $app.name }}
     spec:
       enableServiceLinks: false
+      automountServiceAccountToken: false
+      {{- if gt $replicas 1 }}
+      {{- include "sd.replicaPlacement" $app.name | nindent 6 }}
+      {{- end }}
+      {{- if and $prod $settings.registrySecret }}
+      imagePullSecrets:
+        - name: {{ $settings.registrySecret }}
+      {{- end }}
+      {{- if not $prod }}
       initContainers:
         - name: wait-for-db
           image: postgres:17-bookworm
@@ -87,46 +129,88 @@ spec:
             # The Service routes only to S3 pods that have passed the HTTP readiness probe.
             - until timeout 3 bash -c 'exec 3<>/dev/tcp/s3/9000'; do sleep 2; done
         {{- end }}
+      {{- end }}
       containers:
         - name: {{ $app.name }}
-          image: {{ printf "sd-%s:%s" $app.name $imageTag | quote }}
-          imagePullPolicy: Never
+          image: {{ required (printf "images.%s is required" $app.name) (get $root.Values.images $app.name) | quote }}
+          imagePullPolicy: {{ ternary "IfNotPresent" "Never" $prod }}
+          {{- if $prod }}
+          resources:
+            requests: {cpu: 200m, memory: 512Mi}
+            limits: {cpu: "1", memory: 768Mi}
+          {{- end }}
           ports:
             - name: http
               containerPort: {{ $app.port }}
           env:
             - name: JAVA_TOOL_OPTIONS
-              value: -Xms32m -Xmx256m -XX:ActiveProcessorCount=2
-            {{- if ne $app.name "search" }}
-            - name: {{ $app.dbPrefix }}_DB_URL
-              value: jdbc:postgresql://{{ $app.name }}-db:5432/{{ $app.name }}
+              value: {{ ternary "-Xms64m -Xmx384m -XX:ActiveProcessorCount=2" "-Xms32m -Xmx256m -XX:ActiveProcessorCount=2" $prod }}{{ if $root.Values.telemetry.enabled }} -javaagent:/opt/otel/opentelemetry-javaagent.jar{{ end }}
+            {{- if $root.Values.telemetry.enabled }}
+            {{- include "sd.javaTelemetry" (dict "name" $app.name "profile" $root.Values.profile "telemetry" $root.Values.telemetry) | nindent 12 }}
             {{- end }}
+            {{- if $kafka }}
+            {{- include "sd.kafkaClient" $app.name | nindent 12 }}
+            {{- end }}
+            - name: {{ $urlEnv }}
+              value: {{ $dbURL | quote }}
             - name: {{ $app.dbPrefix }}_DB_USER
               value: {{ $app.name }}
-            {{- include "sd.secretEnv" (dict "name" (printf "%s_DB_PASSWORD" $app.dbPrefix) "key" (printf "%s-db-password" $app.name)) | nindent 12 }}
+            {{- $passwordKey := ternary "password" (printf "%s-db-password" $app.name) $prod }}
+            {{- include "sd.secretEnv" (dict "name" (printf "%s_DB_PASSWORD" $app.dbPrefix) "key" $passwordKey "secret" $dbSecret) | nindent 12 }}
+            {{- if and $prod (eq $app.name "media") }}
+            {{- include "sd.secretEnv" (dict "name" "SD_MEDIA_S3_ACCESS_KEY" "key" "access-key-id" "secret" $settings.media.secretName) | nindent 12 }}
+            {{- include "sd.secretEnv" (dict "name" "SD_MEDIA_S3_SECRET_KEY" "key" "secret-access-key" "secret" $settings.media.secretName) | nindent 12 }}
+            {{- end }}
             {{- range $name, $value := $app.env }}
             - name: {{ $name }}
               value: {{ $value | quote }}
             {{- end }}
-            {{- range $name, $key := $app.secrets }}
-            {{- include "sd.secretEnv" (dict "name" $name "key" $key) | nindent 12 }}
+            {{- range $name, $key := $appSecrets }}
+            {{- include "sd.secretEnv" (dict "name" $name "key" $key "secret" $appSecretName) | nindent 12 }}
             {{- end }}
-          {{- if eq $app.name "auth" }}
+          {{- if or $prod (eq $app.name "auth") }}
           volumeMounts:
+            {{- if $prod }}
+            - {name: postgres-ca, mountPath: /run/sd-postgres, readOnly: true}
+            {{- end }}
+            {{- if $kafka }}
+            - {name: kafka-identity, mountPath: /run/sd-kafka, readOnly: true}
+            - {name: kafka-ca, mountPath: /run/sd-kafka-ca, readOnly: true}
+            {{- end }}
+            {{- if eq $app.name "auth" }}
             - name: jwt
               mountPath: /run/sd-auth
               readOnly: true
+            {{- end }}
           {{- end }}
           {{- include "sd.httpProbes" (dict "path" $app.path "port" "http") | nindent 10 }}
-      {{- if eq $app.name "auth" }}
+      {{- if or $prod (eq $app.name "auth") }}
       volumes:
+        {{- if $prod }}
+        - name: postgres-ca
+          secret:
+            secretName: sd-postgres-ca
+            items: [{key: ca.crt, path: ca.crt}]
+        {{- end }}
+        {{- if $kafka }}
+        - name: kafka-identity
+          secret:
+            secretName: sd-kafka-{{ $app.name }}
+            items: [{key: user.p12, path: user.p12}]
+        - name: kafka-ca
+          secret:
+            secretName: sd-kafka-cluster-ca-cert
+            items: [{key: ca.p12, path: ca.p12}]
+        {{- end }}
+        {{- if eq $app.name "auth" }}
         - name: jwt
           secret:
-            secretName: sd-first-jwt
+            secretName: {{ ternary $settings.jwtSecret "sd-first-jwt" $prod }}
             items:
               - key: private.pem
                 path: private.pem
               - key: public.pem
                 path: public.pem
+        {{- end }}
       {{- end }}
 {{- end }}

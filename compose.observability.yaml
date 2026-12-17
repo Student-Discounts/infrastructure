@@ -1,0 +1,84 @@
+name: sd-observability
+
+services:
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f
+    command: [--config=/etc/sd/collector.yaml]
+    environment:
+      SD_OBSERVABILITY_PROFILE: dev
+    ports:
+      - '127.0.0.1:14318:4318'
+      - '127.0.0.1:14319:4319'
+    volumes:
+      - ./helm/observability/files/config/collector.yaml:/etc/sd/collector.yaml:ro
+    cpus: 0.5
+    mem_limit: 256m
+    networks:
+      default:
+        aliases: [otel-browser]
+  prometheus:
+    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+    command:
+      - --config.file=/etc/sd/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=24h
+      - --storage.tsdb.retention.size=512MB
+      - --web.enable-otlp-receiver
+    volumes:
+      - ./helm/observability/files/config/prometheus.yml:/etc/sd/prometheus.yml:ro
+      - ./helm/observability/files/config/scrape-compose.yml:/etc/sd/scrape-compose.yml:ro
+      - ./helm/observability/files/rules/alerts.yml:/etc/sd/alerts.yml:ro
+    tmpfs:
+      - /prometheus:rw,noexec,nosuid,size=512m,uid=65534,gid=65534,mode=0770
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, 'http://localhost:9090/-/ready']
+      interval: 5s
+      timeout: 2s
+      retries: 12
+    cpus: 0.5
+    mem_limit: 896m
+  loki:
+    image: grafana/loki:3.7.3@sha256:70b9f699fc9bb868b62f1cfd4f787dfa50242f1fd92e6089787d5d7daea75fe8
+    command: [-config.file=/etc/sd/loki.yaml]
+    volumes:
+      - ./helm/observability/files/config/loki.yaml:/etc/sd/loki.yaml:ro
+    tmpfs:
+      - /data:rw,noexec,nosuid,size=512m,uid=10001,gid=10001,mode=0770
+    cpus: 0.5
+    mem_limit: 896m
+  tempo:
+    image: grafana/tempo:2.10.8@sha256:f0561deb1c68ec44d6e6e7e4487f30106c4e5e768642077695b37958b105812a
+    command: [-config.file=/etc/sd/tempo.yaml]
+    volumes:
+      - ./helm/observability/files/config/tempo.yaml:/etc/sd/tempo.yaml:ro
+    tmpfs:
+      - /data:rw,noexec,nosuid,size=512m,uid=10001,gid=10001,mode=0770
+    cpus: 0.4
+    mem_limit: 896m
+  grafana:
+    image: grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: 'false'
+      GF_ANALYTICS_REPORTING_ENABLED: 'false'
+      GF_ANALYTICS_CHECK_FOR_UPDATES: 'false'
+      GF_PLUGINS_PREINSTALL_DISABLED: 'true'
+      GF_SECURITY_DISABLE_GRAVATAR: 'true'
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+    ports: ['127.0.0.1:3000:3000']
+    volumes:
+      - ./helm/observability/files/config/datasources.yaml:/etc/grafana/provisioning/datasources/datasources.yaml:ro
+      - ./helm/observability/files/config/dashboards.yaml:/etc/grafana/provisioning/dashboards/dashboards.yaml:ro
+      - ./helm/observability/files/dashboards:/var/lib/sd-dashboards:ro
+    tmpfs:
+      - /var/lib/grafana:rw,nosuid,size=256m,uid=472,gid=0,mode=0770
+    healthcheck:
+      test: [CMD, curl, -fsS, 'http://localhost:3000/api/health']
+      interval: 5s
+      timeout: 2s
+      retries: 12
+    cpus: 0.3
+    mem_limit: 512m
+
+networks:
+  default:
+    name: sd-telemetry

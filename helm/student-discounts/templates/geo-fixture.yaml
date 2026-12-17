@@ -1,3 +1,4 @@
+{{- if eq .Values.profile "dev" -}}
 {{- $mappings := dict
   "timezone-moscow.json" (required "geoTimezone must contain timezone-moscow.json" .Values.geoTimezone)
   "geo-suggestions.json" (required "geoSuggestions must contain geo-suggestions.json" .Values.geoSuggestions)
@@ -51,3 +52,4 @@ spec:
         - name: mappings
           configMap:
             name: geo-mappings
+{{- end }}

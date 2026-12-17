@@ -1,0 +1,90 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": ["profile", "publicOrigin", "images", "telemetry", "kongConfig", "seniorEmail"],
+  "properties": {
+    "profile": {"enum": ["dev", "prod"]},
+    "images": {
+      "type": "object",
+      "required": ["auth", "submission", "moderation", "media", "catalog", "search", "gateway", "web"],
+      "additionalProperties": {"type": "string", "minLength": 1}
+    },
+    "telemetry": {
+      "type": "object",
+      "required": ["enabled", "namespace", "sampleRate"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "namespace": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+        "sampleRate": {"type": "number", "minimum": 0, "maximum": 1}
+      }
+    }
+  },
+  "if": {"properties": {"profile": {"const": "prod"}}},
+  "then": {
+    "required": ["production", "data", "replicas"],
+    "properties": {
+      "publicOrigin": {"pattern": "^https://[a-z0-9][a-z0-9.-]*\\.[a-z][a-z0-9-]+$"},
+      "telemetry": {"properties": {"enabled": {"const": true}, "namespace": {"const": "sd-observability"}, "sampleRate": {"const": 0.1}}},
+      "images": {"additionalProperties": {"pattern": "^[a-z0-9][a-z0-9.:/-]+@sha256:[a-f0-9]{64}$"}},
+      "replicas": {
+        "additionalProperties": false,
+        "required": ["auth", "search", "gateway", "web"],
+        "properties": {"auth": {"const": 2}, "search": {"const": 2}, "gateway": {"const": 2}, "web": {"const": 2}}
+      },
+      "production": {
+        "type": "object",
+        "required": ["domain", "zone", "workerSelector", "providerCapacityVerified", "loadBalancerIP", "loadBalancerSourceCIDRs", "podCIDRs", "apiServerCIDRs", "geoURL", "geoCIDRs", "tlsSecret", "jwtSecret", "mediaTokenSecret", "media"],
+        "properties": {
+          "zone": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]+$"},
+          "workerSelector": {"type": "string", "minLength": 1},
+          "providerCapacityVerified": {"type": "boolean"},
+          "domain": {"pattern": "^[a-z0-9][a-z0-9.-]*\\.[a-z][a-z0-9-]+$"},
+          "loadBalancerIP": {"format": "ipv4"},
+          "loadBalancerSourceCIDRs": {"$ref": "#/definitions/cidrs"},
+          "podCIDRs": {"$ref": "#/definitions/cidrs"},
+          "apiServerCIDRs": {"$ref": "#/definitions/cidrs"},
+          "geoCIDRs": {"$ref": "#/definitions/cidrs"},
+          "organizationsCIDRs": {"$ref": "#/definitions/cidrs"},
+          "studentStatusCIDRs": {"$ref": "#/definitions/cidrs"},
+          "geoURL": {"$ref": "#/definitions/https"},
+          "organizationsURL": {"$ref": "#/definitions/https"},
+          "studentStatusURL": {"$ref": "#/definitions/https"},
+          "tlsSecret": {"$ref": "#/definitions/k8sName"},
+          "jwtSecret": {"$ref": "#/definitions/k8sName"},
+          "mediaTokenSecret": {"$ref": "#/definitions/k8sName"},
+          "registrySecret": {"$ref": "#/definitions/k8sName"},
+          "media": {
+            "type": "object",
+            "required": ["endpoint", "bucket", "region", "secretName", "cidrs"],
+            "properties": {
+              "endpoint": {"$ref": "#/definitions/https"},
+              "bucket": {"$ref": "#/definitions/k8sName"},
+              "region": {"$ref": "#/definitions/k8sName"},
+              "secretName": {"$ref": "#/definitions/k8sName"},
+              "cidrs": {"$ref": "#/definitions/cidrs"}
+            }
+          }
+        },
+        "dependencies": {"organizationsURL": ["organizationsCIDRs"], "studentStatusURL": ["studentStatusCIDRs"]}
+      },
+      "data": {
+        "type": "object",
+        "required": ["storageClass", "databaseSecrets", "valkeySecret"],
+        "properties": {
+          "storageClass": {"pattern": "^csi-ceph-ssd-[a-z0-9-]+-retain$"},
+          "valkeySecret": {"$ref": "#/definitions/k8sName"},
+          "databaseSecrets": {
+            "type": "object",
+            "required": ["auth", "submission", "moderation", "media", "catalog", "search"],
+            "additionalProperties": {"$ref": "#/definitions/k8sName"}
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "k8sName": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"},
+    "https": {"type": "string", "pattern": "^https://[a-z0-9][a-z0-9.-]*\\.[a-z0-9-]+([:/][^?#@\\s]*)?$", "not": {"pattern": "^https://(localhost[.:/]|geo-fixture[.:/]|127\\.)"}},
+    "cidrs": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-fA-F0-9.:]+/[1-9][0-9]{0,2}$"}}
+  }
+}

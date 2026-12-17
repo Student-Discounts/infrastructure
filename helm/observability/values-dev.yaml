@@ -1,0 +1,6 @@
+profile: dev
+collectorReplicas: 1
+prometheus:
+  retentionTime: 24h
+  retentionSize: 512MB
+  storageSize: 512Mi

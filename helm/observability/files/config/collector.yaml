@@ -1,0 +1,258 @@
+receivers:
+  otlp/server:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+        max_request_body_size: 4194304
+  otlp/browser:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4319
+        max_request_body_size: 65536
+  # Nginx emits RFC3164 with no hostname. Accept only this fixed wire schema.
+  udplog/nginx:
+    listen_address: 0.0.0.0:5514
+    add_attributes: false
+    operators:
+      - type: regex_parser
+        on_error: drop_quiet
+        regex: '^<[0-9]{1,3}>[A-Z][a-z]{2} [ 0-9][0-9] [0-9]{2}:[0-9]{2}:[0-9]{2} nginx: \{"status":(?P<status>[1-5][0-9]{2}),"seconds":(?P<seconds>[0-9]{1,6}\.[0-9]{3}),"location":"(?P<location>api|jwks|static)","trace_id":"(?P<trace_id>[0-9a-fA-F]{32}|)"\}$'
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 192
+    spike_limit_mib: 48
+  filter/server:
+    error_mode: propagate
+    trace_conditions:
+      - &unknown_service 'not IsString(resource.attributes["service.name"]) or not IsMatch(resource.attributes["service.name"], "^(auth|submission|moderation|media|catalog|search|gateway)$$")'
+      - 'spanevent.name == spanevent.name'
+    metric_conditions: [*unknown_service]
+    log_conditions: [*unknown_service]
+  transform/server:
+    error_mode: propagate
+    trace_statements:
+      - context: resource
+        statements: &server_resource
+          - keep_keys(resource.attributes, ["service.name", "service.instance.id", "deployment.environment.name"])
+          - set(resource.attributes["deployment.environment.name"], "${env:SD_OBSERVABILITY_PROFILE}")
+      - context: scope
+        statements: &server_scope
+          - keep_keys(scope.attributes, [])
+          - set(scope.version, "")
+          - set(scope.name, "") where not IsMatch(scope.name, "^(io\\.opentelemetry\\.[a-zA-Z0-9_.-]{1,120}|kong)$$")
+      - context: span
+        statements:
+          # Classify known internal HTTP calls without exporting any part of the URL.
+          - set(span.cache["client_url"], span.attributes["url.full"]) where span.kind == SPAN_KIND_CLIENT and span.attributes["url.full"] != nil
+          - set(span.cache["client_url"], span.attributes["http.url"]) where span.kind == SPAN_KIND_CLIENT and span.cache["client_url"] == nil and span.attributes["http.url"] != nil
+          - set(span.attributes["http.route"], "/media/v1/assets/{id}") where IsMatch(span.cache["client_url"], "^https?://[^/]+/media/v1/assets/[^/?#]+([?#]|$$)")
+          - set(span.attributes["http.route"], "/catalog/v1/categories/{code}") where IsMatch(span.cache["client_url"], "^https?://[^/]+/catalog/v1/categories/[^/?#]+([?#]|$$)")
+          - set(span.attributes["http.route"], "/catalog/v1/places/{id}") where IsMatch(span.cache["client_url"], "^https?://[^/]+/catalog/v1/places/[^/?#]+([?#]|$$)")
+          - set(span.attributes["http.route"], "/catalog/v1/offers/{id}") where IsMatch(span.cache["client_url"], "^https?://[^/]+/catalog/v1/offers/[^/?#]+([?#]|$$)")
+          - set(span.attributes["http.route"], "/.well-known/jwks.json") where IsMatch(span.cache["client_url"], "^https?://[^/]+/\\.well-known/jwks\\.json([?#]|$$)")
+          - keep_keys(span.attributes, ["http.request.method", "http.method", "http.route", "http.response.status_code", "http.status_code", "messaging.system", "messaging.destination.name", "messaging.destination", "messaging.operation.type", "messaging.operation.name", "messaging.operation", "messaging.consumer.group.name", "messaging.kafka.consumer.group", "db.system.name", "db.system", "db.operation.name", "error.type", "kong.route.name", "kong.service.name"])
+          - set(span.attributes["http.request.method"], span.attributes["http.method"]) where span.attributes["http.request.method"] == nil and span.attributes["http.method"] != nil
+          - set(span.attributes["http.response.status_code"], span.attributes["http.status_code"]) where span.attributes["http.response.status_code"] == nil and span.attributes["http.status_code"] != nil
+          - set(span.attributes["messaging.destination.name"], span.attributes["messaging.destination"]) where span.attributes["messaging.destination.name"] == nil and span.attributes["messaging.destination"] != nil
+          - delete_key(span.attributes, "http.method")
+          - delete_key(span.attributes, "http.status_code")
+          - delete_key(span.attributes, "messaging.destination")
+          - delete_key(span.attributes, "http.request.method") where not IsString(span.attributes["http.request.method"]) or not IsMatch(span.attributes["http.request.method"], "^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|TRACE|CONNECT|_OTHER)$$")
+          - delete_key(span.attributes, "http.response.status_code") where not IsInt(span.attributes["http.response.status_code"]) or span.attributes["http.response.status_code"] < 100 or span.attributes["http.response.status_code"] > 599
+          # Known Spring templates only; never retain an unmatched URI or application identifier.
+          - &keep_route delete_key(attributes, "http.route") where not IsString(attributes["http.route"]) or not IsMatch(attributes["http.route"], "^(UNKNOWN|NOT_FOUND|REDIRECTION|root|/\\.well-known/jwks\\.json|/actuator/health(/readiness|/liveness)?|/api/v1/(auth/(register|login|refresh|logout)|me(/student-status|/sessions(/\\{sessionId\\})?)?|users/\\{userId\\}(/roles/\\{role\\}|/block|/unblock|/sessions|/identity-events)?|submissions(/\\{id\\}(/submit|/cancel|/history|/comparison|/versions(/\\{versionNo\\})?)?)?|location-suggestions|media-assets(/\\{id\\}(/preview)?)?|moderation/(queue|consumer-failures|reviews/\\{id\\}(/comparison|/history|/commands|/versions(/\\{versionNo\\})?)?|reports(/\\{id\\}/actions)?)|reports(/\\{id\\})?|catalog/places/\\{id\\}|search/places(/map)?)|/catalog/v1/(categories/\\{code\\}|places/\\{id\\}|offers/\\{id\\})|/media/v1/assets/\\{id\\})$$")
+          - delete_key(span.attributes, "kong.route.name") where not IsMatch(span.attributes["kong.route.name"], "^(auth|auth-login|auth-register|submission|moderation|media|catalog|search)$$")
+          - delete_key(span.attributes, "kong.service.name") where not IsMatch(span.attributes["kong.service.name"], "^(auth|submission|moderation|media|catalog|search)$$")
+          - delete_key(span.attributes, "messaging.system") where span.attributes["messaging.system"] != "kafka"
+          - delete_key(span.attributes, "messaging.destination.name") where not IsMatch(span.attributes["messaging.destination.name"], "^(submission\\.events\\.v1|submission\\.workflow\\.v1(\\.DLT)?|catalog\\.publication\\.metadata\\.v1|catalog\\.search\\.events|moderation\\.events\\.v1|moderation\\.consumer\\.v1\\.DLT|_schemas)$$")
+          - delete_key(span.attributes, "messaging.consumer.group.name") where not IsMatch(span.attributes["messaging.consumer.group.name"], "^(submission-workflow-v1|moderation-submission-v1|catalog-publication-v1|search-catalog-preview)$$")
+          - delete_key(span.attributes, "messaging.kafka.consumer.group") where not IsMatch(span.attributes["messaging.kafka.consumer.group"], "^(submission-workflow-v1|moderation-submission-v1|catalog-publication-v1|search-catalog-preview)$$")
+          - delete_key(span.attributes, "messaging.operation.type") where not IsMatch(span.attributes["messaging.operation.type"], "^(send|publish|receive|process|settle|create|deliver|poll)$$")
+          - delete_key(span.attributes, "messaging.operation.name") where not IsMatch(span.attributes["messaging.operation.name"], "^(send|publish|receive|process|settle|create|deliver|poll)$$")
+          - delete_key(span.attributes, "messaging.operation") where not IsMatch(span.attributes["messaging.operation"], "^(send|publish|receive|process|settle|create|deliver|poll)$$")
+          - delete_key(span.attributes, "db.system.name") where span.attributes["db.system.name"] != "postgresql"
+          - delete_key(span.attributes, "db.system") where span.attributes["db.system"] != "postgresql"
+          - delete_key(span.attributes, "db.operation.name") where not IsMatch(span.attributes["db.operation.name"], "^(SELECT|INSERT|UPDATE|DELETE|COMMIT|ROLLBACK|BEGIN|EXECUTE|BATCH)$$")
+          - set(span.attributes["error.type"], "error") where span.attributes["error.type"] != nil
+          - set(span.name, span.kind.string)
+          - set(span.name, span.attributes["http.request.method"]) where span.attributes["http.request.method"] != nil
+          - set(span.name, Concat([span.name, span.attributes["http.route"]], " ")) where span.attributes["http.route"] != nil
+          - set(span.name, Concat([span.kind.string, span.attributes["messaging.destination.name"]], " ")) where span.attributes["messaging.destination.name"] != nil
+          - set(span.name, span.attributes["db.operation.name"]) where span.attributes["db.operation.name"] != nil
+          - set(span.status.message, "")
+          - set(span.trace_state, "")
+    metric_statements:
+      - context: resource
+        statements: *server_resource
+      - context: scope
+        statements: *server_scope
+      - context: datapoint
+        statements:
+          - keep_keys(datapoint.attributes, ["uri", "method", "status", "outcome", "result", "area", "id", "pool", "action", "cause", "state", "name", "type", "http.route", "http.request.method", "http.response.status_code", "jvm.memory.type", "jvm.memory.pool.name", "jvm.gc.name", "jvm.gc.action", "jvm.thread.state", "messaging.destination.name", "messaging.consumer.group.name"])
+          - set(datapoint.attributes["http.route"], datapoint.attributes["uri"]) where datapoint.attributes["uri"] != nil
+          - *keep_route
+          - delete_key(datapoint.attributes, "uri") where datapoint.attributes["http.route"] == nil
+          - delete_key(datapoint.attributes, "http.route") where datapoint.attributes["uri"] != nil
+          - delete_key(datapoint.attributes, "method") where not IsMatch(datapoint.attributes["method"], "^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|TRACE|CONNECT|UNKNOWN|_OTHER)$$")
+          - delete_key(datapoint.attributes, "http.request.method") where not IsMatch(datapoint.attributes["http.request.method"], "^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|TRACE|CONNECT|_OTHER)$$")
+          - delete_key(datapoint.attributes, "status") where not IsMatch(datapoint.attributes["status"], "^([1-5][0-9]{2}|UNKNOWN|IO_ERROR|CLIENT_ERROR)$$")
+          - delete_key(datapoint.attributes, "http.response.status_code") where not IsInt(datapoint.attributes["http.response.status_code"]) or datapoint.attributes["http.response.status_code"] < 100 or datapoint.attributes["http.response.status_code"] > 599
+          - delete_key(datapoint.attributes, "outcome") where not IsMatch(datapoint.attributes["outcome"], "^(INFORMATIONAL|SUCCESS|REDIRECTION|CLIENT_ERROR|SERVER_ERROR|UNKNOWN)$$")
+          - delete_key(datapoint.attributes, "result") where not IsMatch(datapoint.attributes["result"], "^(success|failure|error|accepted|rejected|timeout|SUCCESS|FAILURE|ERROR|ACCEPTED|REJECTED|TIMEOUT)$$")
+          - delete_key(datapoint.attributes, "id") where not IsMatch(datapoint.attributes["id"], "^(G1 Eden Space|G1 Survivor Space|G1 Old Gen|ZHeap|ZGC (Young|Old) Generation|Shenandoah|Metaspace|Compressed Class Space|CodeHeap '(non-nmethods|profiled nmethods|non-profiled nmethods)'|Code Cache|direct|mapped|mapped - 'non-volatile memory')$$")
+          - delete_key(datapoint.attributes, "pool") where not IsMatch(datapoint.attributes["pool"], "^HikariPool-[0-9]{1,2}$$")
+          - delete_key(datapoint.attributes, "name") where not IsMatch(datapoint.attributes["name"], "^(jdbc(dataSource)?|dataSource|HikariPool-[0-9]{1,2})$$")
+          - delete_key(datapoint.attributes, "area") where not IsMatch(datapoint.attributes["area"], "^(heap|nonheap|non_heap)$$")
+          - delete_key(datapoint.attributes, "type") where not IsMatch(datapoint.attributes["type"], "^(heap|nonheap|non_heap|platform|virtual)$$")
+          - delete_key(datapoint.attributes, "state") where not IsMatch(datapoint.attributes["state"], "^(new|runnable|blocked|waiting|timed-waiting|terminated|NEW|RUNNABLE|BLOCKED|WAITING|TIMED_WAITING|TERMINATED)$$")
+          - delete_key(datapoint.attributes, "action") where not IsMatch(datapoint.attributes["action"], "^(end of minor GC|end of major GC|end of GC pause|end of concurrent GC)$$")
+          - delete_key(datapoint.attributes, "cause") where not IsMatch(datapoint.attributes["cause"], "^(G1 Evacuation Pause|G1 Humongous Allocation|G1 Periodic Collection|Allocation Failure|System\\.gc\\(\\)|Metadata GC Threshold|No GC)$$")
+          - delete_key(datapoint.attributes, "jvm.memory.type") where not IsMatch(datapoint.attributes["jvm.memory.type"], "^(heap|non_heap)$$")
+          - delete_key(datapoint.attributes, "jvm.memory.pool.name") where not IsMatch(datapoint.attributes["jvm.memory.pool.name"], "^(G1 Eden Space|G1 Survivor Space|G1 Old Gen|ZHeap|ZGC (Young|Old) Generation|Shenandoah|Metaspace|Compressed Class Space|CodeHeap '(non-nmethods|profiled nmethods|non-profiled nmethods)'|Code Cache)$$")
+          - delete_key(datapoint.attributes, "jvm.gc.name") where not IsMatch(datapoint.attributes["jvm.gc.name"], "^(G1 (Young|Old|Concurrent) Generation|ZGC (Cycles|Pauses)|Shenandoah (Cycles|Pauses)|Copy|MarkSweepCompact)$$")
+          - delete_key(datapoint.attributes, "jvm.gc.action") where not IsMatch(datapoint.attributes["jvm.gc.action"], "^(end of minor GC|end of major GC|end of GC pause|end of concurrent GC)$$")
+          - delete_key(datapoint.attributes, "jvm.thread.state") where not IsMatch(datapoint.attributes["jvm.thread.state"], "^(new|runnable|blocked|waiting|timed_waiting|terminated)$$")
+          - delete_key(datapoint.attributes, "messaging.destination.name") where not IsMatch(datapoint.attributes["messaging.destination.name"], "^(submission\\.events\\.v1|submission\\.workflow\\.v1(\\.DLT)?|catalog\\.publication\\.metadata\\.v1|catalog\\.search\\.events|moderation\\.events\\.v1|moderation\\.consumer\\.v1\\.DLT|_schemas)$$")
+          - delete_key(datapoint.attributes, "messaging.consumer.group.name") where not IsMatch(datapoint.attributes["messaging.consumer.group.name"], "^(submission-workflow-v1|moderation-submission-v1|catalog-publication-v1|search-catalog-preview)$$")
+      - context: exemplar
+        statements:
+          - keep_keys(exemplar.filtered_attributes, [])
+    log_statements:
+      - context: resource
+        statements: *server_resource
+      - context: log
+        statements:
+          - keep_keys(log.attributes, [])
+          - set(log.attributes["logger.name"], "application")
+          - set(log.attributes["logger.name"], scope.name) where IsMatch(scope.name, "^(org\\.studentdiscounts|com\\.vk\\.studentdiscounts|org\\.springframework|org\\.apache\\.kafka|io\\.opentelemetry|com\\.zaxxer\\.hikari|org\\.flywaydb)\\.[A-Za-z0-9_.$]{1,120}$$")
+          - set(log.attributes["logger.name"], "kong") where resource.attributes["service.name"] == "gateway"
+          - set(log.severity_text, "UNSPECIFIED")
+          - set(log.severity_text, "TRACE") where log.severity_number >= 1 and log.severity_number <= 4
+          - set(log.severity_text, "DEBUG") where log.severity_number >= 5 and log.severity_number <= 8
+          - set(log.severity_text, "INFO") where log.severity_number >= 9 and log.severity_number <= 12
+          - set(log.severity_text, "WARN") where log.severity_number >= 13 and log.severity_number <= 16
+          - set(log.severity_text, "ERROR") where log.severity_number >= 17 and log.severity_number <= 20
+          - set(log.severity_text, "FATAL") where log.severity_number >= 21 and log.severity_number <= 24
+          - set(log.body, "Operational log (message redacted)") where not IsString(log.body) or (log.body != "Application availability state LivenessState changed to CORRECT" and log.body != "Application availability state ReadinessState changed to ACCEPTING_TRAFFIC")
+      - context: scope
+        statements:
+          - keep_keys(scope.attributes, [])
+          - set(scope.name, "")
+          - set(scope.version, "")
+  transform/nginx:
+    error_mode: propagate
+    log_statements:
+      - context: resource
+        statements:
+          - keep_keys(resource.attributes, [])
+          - set(resource.attributes["service.name"], "web")
+          - set(resource.attributes["deployment.environment.name"], "${env:SD_OBSERVABILITY_PROFILE}")
+      - context: log
+        statements:
+          - set(log.body, "Web access")
+          - set(log.severity_text, "INFO")
+          - set(log.severity_number, 9)
+          - set(log.attributes["logger.name"], "nginx")
+          - set(log.attributes["http.status_code"], Int(log.attributes["status"]))
+          - set(log.attributes["duration.seconds"], Double(log.attributes["seconds"]))
+          - set(log.attributes["location.class"], log.attributes["location"])
+          - set(log.trace_id, TraceID(log.attributes["trace_id"])) where log.attributes["trace_id"] != "" and log.attributes["location"] != "static"
+          - keep_keys(log.attributes, ["logger.name", "http.status_code", "duration.seconds", "location.class"])
+  filter/browser:
+    error_mode: propagate
+    trace_conditions:
+      - 'span.name != "web.navigation" and span.name != "web.api" and span.name != "web.error"'
+      - 'Len(span.links) > 0'
+      - 'span.name == "web.navigation" and (not IsString(span.attributes["http.route"]) or not IsMatch(span.attributes["http.route"], "^(/|/login|/register|/profile|/admin|/search|/submissions|/moderation|unmatched)$$"))'
+      - 'span.name == "web.error" and span.attributes["kind"] != "error" and span.attributes["kind"] != "unhandledrejection"'
+      - 'span.name == "web.api" and (not IsString(span.attributes["http.request.method"]) or not IsMatch(span.attributes["http.request.method"], "^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$$"))'
+      - 'span.name == "web.api" and (not IsInt(span.attributes["http.response.status_code"]) or span.attributes["http.response.status_code"] < 100 or span.attributes["http.response.status_code"] > 599) and span.attributes["error.type"] != "network_error"'
+      - 'spanevent.name == spanevent.name'
+  transform/browser:
+    error_mode: propagate
+    trace_statements:
+      - context: resource
+        statements:
+          - keep_keys(resource.attributes, [])
+          - set(resource.attributes["service.name"], "web")
+          - set(resource.attributes["deployment.environment.name"], "${env:SD_OBSERVABILITY_PROFILE}")
+      - context: scope
+        statements:
+          - keep_keys(scope.attributes, [])
+          - set(scope.name, "web")
+          - set(scope.version, "")
+      - context: span
+        statements:
+          - keep_keys(span.attributes, ["http.route"]) where span.name == "web.navigation"
+          - keep_keys(span.attributes, ["kind"]) where span.name == "web.error"
+          - keep_keys(span.attributes, ["http.request.method", "http.response.status_code", "backend.trace_id", "error.type"]) where span.name == "web.api"
+          - delete_key(span.attributes, "error.type") where span.name == "web.api" and IsInt(span.attributes["http.response.status_code"]) and span.attributes["http.response.status_code"] >= 100 and span.attributes["http.response.status_code"] <= 599
+          - delete_key(span.attributes, "http.response.status_code") where span.name == "web.api" and span.attributes["error.type"] == "network_error"
+          - delete_key(span.attributes, "backend.trace_id") where span.name == "web.api" and (span.attributes["error.type"] != nil or not IsString(span.attributes["backend.trace_id"]) or not IsMatch(span.attributes["backend.trace_id"], "^[a-fA-F0-9]{32}$$"))
+          - set(span.kind, SPAN_KIND_INTERNAL)
+          - set(span.parent_span_id, SpanID(0x0000000000000000))
+          - set(span.status.code, STATUS_CODE_UNSET)
+          - set(span.status.message, "")
+          - set(span.trace_state, "")
+  batch:
+    timeout: 1s
+    send_batch_size: 256
+    send_batch_max_size: 512
+
+exporters:
+  otlp_http/prometheus:
+    endpoint: http://prometheus:9090/api/v1/otlp
+    timeout: 3s
+    sending_queue: &bounded_queue {queue_size: 64, num_consumers: 2, block_on_overflow: false}
+    retry_on_failure: &bounded_retry {initial_interval: 1s, max_interval: 5s, max_elapsed_time: 15s}
+  otlp_http/loki:
+    endpoint: http://loki:3100/otlp
+    timeout: 3s
+    sending_queue: *bounded_queue
+    retry_on_failure: *bounded_retry
+  otlp_http/tempo:
+    endpoint: http://tempo:4318
+    timeout: 3s
+    sending_queue: *bounded_queue
+    retry_on_failure: *bounded_retry
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+service:
+  extensions: [health_check]
+  telemetry:
+    logs:
+      level: info
+    metrics:
+      level: normal
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 0.0.0.0
+                port: 8888
+  pipelines:
+    traces/server:
+      receivers: [otlp/server]
+      processors: [memory_limiter, filter/server, transform/server, batch]
+      exporters: [otlp_http/tempo]
+    traces/browser:
+      receivers: [otlp/browser]
+      processors: [memory_limiter, filter/browser, transform/browser, batch]
+      exporters: [otlp_http/tempo]
+    metrics:
+      receivers: [otlp/server]
+      processors: [memory_limiter, filter/server, transform/server, batch]
+      exporters: [otlp_http/prometheus]
+    logs/server:
+      receivers: [otlp/server]
+      processors: [memory_limiter, filter/server, transform/server, batch]
+      exporters: [otlp_http/loki]
+    logs/nginx:
+      receivers: [udplog/nginx]
+      processors: [memory_limiter, transform/nginx, batch]
+      exporters: [otlp_http/loki]

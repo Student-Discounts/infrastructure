@@ -1,3 +1,4 @@
+{{- if eq .Values.profile "dev" -}}
 {{- $image := "apache/kafka:4.1.0" -}}
 {{ include "sd.service" (dict "name" "kafka" "port" 29092 "portName" "broker") }}
 ---
@@ -122,3 +123,4 @@ spec:
               done
               topics --create --if-not-exists --partitions 1 --replication-factor 1 --topic _schemas \
                 --config cleanup.policy=compact
+{{- end }}

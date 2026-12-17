@@ -1,0 +1,6 @@
+profile: dev
+publicOrigin: http://localhost:5173
+telemetry:
+  enabled: false
+  namespace: sd-first
+  sampleRate: 1

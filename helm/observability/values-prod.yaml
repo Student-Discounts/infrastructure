@@ -1,0 +1,7 @@
+profile: prod
+appNamespace: sd-prod
+collectorReplicas: 2
+prometheus:
+  retentionTime: 15d
+  retentionSize: 16GB
+  storageSize: 20Gi

@@ -1,0 +1,126 @@
+{{- if eq .Values.profile "prod" }}
+{{- $production := .Values.production }}
+{{- $telemetry := .Values.telemetry.namespace }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: workload-dns}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: sd.student-discounts/workload, operator: Exists}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports: [{port: 53, protocol: TCP}, {port: 53, protocol: UDP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: web-edge}
+spec:
+  podSelector: {matchLabels: {app: web}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        {{- range $production.loadBalancerSourceCIDRs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports: [{port: 8080}, {port: 8443}]
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $telemetry }}}}
+          podSelector: {matchLabels: {app: blackbox}}
+      ports: [{port: 8082}]
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $telemetry }}}}
+          podSelector: {matchLabels: {app: prometheus}}
+      ports: [{port: 9113}]
+  egress:
+    - to: [{podSelector: {matchLabels: {app: gateway}}}]
+      ports: [{port: 8000}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $telemetry }}}}
+          podSelector: {matchLabels: {app: otel-collector}}
+      ports: [{port: 4319}, {port: 5514, protocol: UDP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: gateway-edge}
+spec:
+  podSelector: {matchLabels: {app: gateway}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app: web}}}]
+      ports: [{port: 8000}]
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $telemetry }}}}
+          podSelector: {matchLabels: {app: prometheus}}
+      ports: [{port: 8100}]
+  egress:
+    - to:
+        - podSelector:
+            matchExpressions:
+              - {key: app, operator: In, values: [auth, submission, moderation, media, catalog, search]}
+      ports: [{port: 8080}, {port: 8081}, {port: 8082}, {port: 8083}, {port: 8084}, {port: 8085}]
+    - to: [{podSelector: {matchLabels: {app: sd-rate-limit}}}]
+      ports: [{port: 6379}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $telemetry }}}}
+          podSelector: {matchLabels: {app: otel-collector}}
+      ports: [{port: 4318}]
+{{- $services := list
+    (dict "name" "auth" "port" 8080 "from" (list "submission" "moderation" "media") "external" $production.studentStatusCIDRs)
+    (dict "name" "submission" "port" 8081 "sendsTo" (dict "auth" 8080 "media" 8083 "catalog" 8084) "external" (concat $production.geoCIDRs (default (list) $production.organizationsCIDRs)))
+    (dict "name" "moderation" "port" 8082 "sendsTo" (dict "auth" 8080))
+    (dict "name" "media" "port" 8083 "from" (list "submission") "sendsTo" (dict "auth" 8080) "external" $production.media.cidrs)
+    (dict "name" "catalog" "port" 8084 "from" (list "submission") "sendsTo" (dict "schema-registry" 8081))
+    (dict "name" "search" "port" 8085 "sendsTo" (dict "schema-registry" 8081)) }}
+{{- range $services }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: {{ .name }}-traffic}
+spec:
+  podSelector: {matchLabels: {app: {{ .name }}}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: {{ prepend (default (list) .from) "gateway" | toJson }}
+      ports: [{port: {{ .port }}}]
+  egress:
+    - to: [{podSelector: {matchLabels: {cnpg.io/cluster: sd-postgres}}}]
+      ports: [{port: 5432}]
+    {{- if ne .name "auth" }}
+    - to: [{podSelector: {matchLabels: {strimzi.io/cluster: sd-kafka, strimzi.io/broker-role: "true"}}}]
+      ports: [{port: 9093}]
+    {{- end }}
+    {{- range $app, $port := .sendsTo }}
+    - to: [{podSelector: {matchLabels: {app: {{ $app }}}}}]
+      ports: [{port: {{ $port }}}]
+    {{- end }}
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $telemetry }}}}
+          podSelector: {matchLabels: {app: otel-collector}}
+      ports: [{port: 4318}]
+    {{- with .external }}
+    - to:
+        {{- range . }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports: [{port: 443}]
+    {{- end }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,17 @@
+crds:
+  enabled: true
+resources:
+  requests: {cpu: 50m, memory: 64Mi}
+  limits: {cpu: 250m, memory: 192Mi}
+webhook:
+  resources:
+    requests: {cpu: 25m, memory: 32Mi}
+    limits: {cpu: 200m, memory: 128Mi}
+cainjector:
+  resources:
+    requests: {cpu: 25m, memory: 64Mi}
+    limits: {cpu: 250m, memory: 192Mi}
+startupapicheck:
+  resources:
+    requests: {cpu: 25m, memory: 32Mi}
+    limits: {cpu: 150m, memory: 128Mi}
