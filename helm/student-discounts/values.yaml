@@ -4,6 +4,7 @@ geoTimezone: ""
 geoSuggestions: ""
 geoNoMatch: ""
 profile: dev
+wafMode: "Off"
 publicOrigin: http://localhost:5173
 images: {}
 replicas: {}
