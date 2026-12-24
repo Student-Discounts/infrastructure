@@ -13,6 +13,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund --fetch-retries=1 --fetch-timeout=60000
 COPY index.html tsconfig.json vite.config.ts ./
 COPY src/ ./src/
+COPY public/ ./public/
 RUN VITE_API_BASE_URL='' npm run build
 
 FROM edge AS web

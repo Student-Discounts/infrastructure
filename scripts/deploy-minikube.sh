@@ -122,6 +122,8 @@ ensure_secret() {
 ensure_secret sd-first-secrets generate_credentials \
     auth-db-password submission-db-password moderation-db-password media-db-password \
     catalog-db-password search-db-password s3-user s3-password media-token
+ensure_secret sd-antifraud generate_credentials \
+    antifraud-db-password antifraud-token-secret antifraud-ip-hash-salt antifraud-valkey-password
 ensure_secret sd-first-jwt generate_jwt private.pem public.pem
 
 MODERATION_SOURCE="$moderation" bash "$infra/scripts/build-images.sh" --minikube "$profile" --output "$work/images.yaml"

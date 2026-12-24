@@ -18,7 +18,7 @@ spec:
     - from:
         - podSelector:
             matchExpressions:
-              - {key: app, operator: In, values: [auth, submission, moderation, media, catalog, search]}
+              - {key: app, operator: In, values: [auth, submission, moderation, media, catalog, search, antifraud]}
         - podSelector:
             matchLabels: {cnpg.io/cluster: sd-postgres}
       ports: [{port: 5432}]
@@ -60,7 +60,7 @@ spec:
     - from:
         - podSelector:
             matchExpressions:
-              - {key: app, operator: In, values: [submission, moderation, media, catalog, search, schema-registry]}
+              - {key: app, operator: In, values: [submission, moderation, media, catalog, search, antifraud, schema-registry]}
       ports: [{port: 9093}]
     - from:
         - podSelector:

@@ -19,10 +19,10 @@
         "name": "service",
         "label": "Service",
         "type": "custom",
-        "query": "auth,submission,moderation,media,catalog,search,gateway,web",
+        "query": "auth,submission,moderation,media,catalog,search,antifraud,gateway,web",
         "refresh": 1,
         "includeAll": true,
-        "allValue": "auth|submission|moderation|media|catalog|search|gateway|web",
+        "allValue": "auth|submission|moderation|media|catalog|search|antifraud|gateway|web",
         "multi": true,
         "current": {
           "text": "All",

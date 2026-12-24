@@ -78,7 +78,7 @@ kube=(kubectl --context "$context")
 prod=("${kube[@]}" --namespace "$prod_ns")
 operator=("${kube[@]}" --namespace "$operator_ns")
 data=$(yq -o=json '.data' "$values")
-apps=(auth submission moderation media catalog search)
+apps=(auth submission moderation media catalog search antifraud)
 version=$("${kube[@]}" version -o json | jq -r '.serverVersion.gitVersion')
 [[ $version =~ ^v1\.(34|35|36)\.[0-9]+ ]] || fail "Kubernetes $version is outside the pinned operator range (1.34–1.36)"
 storage=$(jq -er '.storageClass' <<< "$data")
@@ -154,7 +154,7 @@ primary=$("${prod[@]}" get clusters.postgresql.cnpg.io sd-postgres -o jsonpath='
 "${prod[@]}" wait --for=condition=Ready --timeout=5m -l strimzi.io/cluster=sd-kafka \
   kafkatopics.kafka.strimzi.io,kafkausers.kafka.strimzi.io
 require_secret sd-kafka-cluster-ca-cert ca.p12 ca.password
-for app in submission moderation media catalog search registry; do
+for app in submission moderation media catalog search antifraud registry; do
   require_secret "sd-kafka-$app" user.p12 user.password
 done
 "${prod[@]}" rollout status deployment/sd-rate-limit --timeout=180s

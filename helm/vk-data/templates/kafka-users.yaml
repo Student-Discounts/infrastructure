@@ -4,6 +4,7 @@
   "moderation" (dict "admin" true "read" (list "submission.events.v1" "submission.workflow.v1.DLT") "write" (list "submission.workflow.v1" "moderation.events.v1" "moderation.consumer.v1.DLT") "groups" (list "moderation-submission-v1" "moderation-submission-v1-command-outcomes"))
   "catalog" (dict "read" (list "submission.events.v1" "catalog.publication.metadata.v1") "write" (list "submission.workflow.v1" "catalog.search.events") "groups" (list "catalog-publication-v1"))
   "search" (dict "read" (list "catalog.search.events") "groups" (list "search-catalog-preview"))
+  "antifraud" (dict "read" (list "submission.events.v1") "write" (list "risk.events.v1") "groups" (list "antifraud-risk-v1"))
   "registry" (dict "read" (list "_schemas") "write" (list "_schemas") "groups" (list "schema-registry" "schema-registry-store") "admin" true)
 -}}
 {{- range $client, $access := $clients }}

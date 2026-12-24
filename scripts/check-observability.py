@@ -13,7 +13,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-SERVICES = {'auth', 'submission', 'moderation', 'media', 'catalog', 'search'}
+SERVICES = {'auth', 'submission', 'moderation', 'media', 'catalog', 'search', 'antifraud'}
 TRACE_ID = re.compile(r'[a-f0-9]{32}')
 FORGED_ID = '1' * 32
 JWKS = '/.well-known/jwks.json'

@@ -1,11 +1,11 @@
 # Platform deployment and observability
 
-The application chart deploys Auth, Submission, Moderation, Media, Catalog, Search, Kong and Web/Nginx. Use the Minikube profile for development or the VK Cloud profile for production. Monitoring is a separate `sd-observability` release; application readiness does not depend on telemetry.
+The application chart deploys Auth, Submission, Moderation, Media, Catalog, Search, Antifraud (with its own Valkey), Kong and Web/Nginx. Use the Minikube profile for development or the VK Cloud profile for production. Monitoring is a separate `sd-observability` release; application readiness does not depend on telemetry.
 
 ## Prerequisites
 
 Place this repository beside `auth/`, `submission/`, `moderation/`, `catalog/`,
-`search/`, `gateway/` and `web/` on the corresponding `feature/monitoring` branches.
+`search/`, `antifraud/`, `gateway/` and `web/` on the corresponding `feature/monitoring` branches.
 Use absolute `WEB_SOURCE` and `MODERATION_SOURCE` paths for sibling worktrees.
 If the default Moderation checkout has no services, the development runner uses a
 temporary detached worktree from `origin/dev`.
@@ -36,6 +36,14 @@ and context without switching the current kubectl context. Helm waits for the
 workloads and Kafka topic job. The script then registers Catalog's Search schema
 and inserts the `cafe` category if absent. No demo users, cards or events are
 inserted directly.
+
+Antifraud gets its own small Valkey (`antifraud-valkey`, 48 MB, no persistence,
+ACL limited to `af:*` keys without dangerous commands) instead of sharing Kong's
+rate-limit Valkey: losing it only resets bot-scoring profiles, and Kong's limiter
+keeps its strict command list. In production Antifraud requests 256 MiB with a
+384 MiB limit and a 192 MiB heap. Development credentials live in the separate
+`sd-antifraud` Secret, so clusters created before Antifraud keep their
+`sd-first-secrets`.
 
 The default Minikube profile omits the agent, Nginx exporter and observability release.
 Opt in to traces, metrics and redacted logs:
@@ -170,7 +178,7 @@ Before rollout:
   media 230 GB, PostgreSQL backup/WAL 40 GB, Loki 35 GB, Tempo 20 GB, reserve 25 GB.
   These are budgets, not provider-enforced quotas. Configure matching lifecycle
   safeguards, provider usage alerts, and monitor backup and restore.
-- Build the eight immutable images in an authorized registry pipeline:
+- Build the nine immutable images in an authorized registry pipeline:
   `bash scripts/build-images.sh --registry registry.example.org/student-discounts --publish --output images.yaml`.
   Merge `images.yaml` into an operator-owned copy of
   [`deploy/vk-cloud.example.yaml`](deploy/vk-cloud.example.yaml). Replace all example
@@ -185,6 +193,7 @@ Before rollout:
 | `sd-prod` | `production.jwtSecret` | `private.pem`, `public.pem` |
 | `sd-prod` | `production.tlsSecret` | `tls.crt`, `tls.key` |
 | `sd-prod` | `production.mediaTokenSecret` | `media-token` |
+| `sd-prod` | `production.antifraudSecret` | `antifraud-token-secret`, `antifraud-ip-hash-salt`, `antifraud-valkey-password` (each at least 32 random bytes) |
 | `sd-prod` | `production.media.secretName` | `access-key-id`, `secret-access-key` |
 | `sd-prod` | `production.registrySecret` (for private pull) | `.dockerconfigjson` |
 | `sd-prod` | `data.databaseSecrets.<service>` | `username` = service name, `password`; type `kubernetes.io/basic-auth` |

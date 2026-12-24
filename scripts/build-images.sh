@@ -76,9 +76,13 @@ build_spring_image media "$moderation/media-service/build/libs/media-service.jar
 build_spring_image catalog "$workspace/catalog/build/libs/catalog-service.jar"
 (cd "$workspace/search" && gradle bootJar)
 build_spring_image search "$workspace/search/build/libs/search-service-0.0.1-SNAPSHOT.jar"
+(cd "$workspace/antifraud" && gradle bootJar)
+build_spring_image antifraud "$workspace/antifraud/build/libs/antifraud-service.jar"
 
 cp "$web/"{package.json,package-lock.json,index.html,tsconfig.json,vite.config.ts} "$work/web/"
 cp -R "$web/src" "$work/web/"
+mkdir -p "$work/web/public"
+[[ ! -d "$web/public" ]] || cp -R "$web/public/." "$work/web/public/"
 cp "$infra/images/"{nginx.conf,nginx-main.conf} "$work/web/"
 build_image web "$infra/images/web.Dockerfile" "$work/web" --build-arg "WAF_IMAGE=$waf_nginx"
 if [[ -n "$profile" ]]; then

@@ -21,14 +21,15 @@
         "storageClass": {"type": "string", "pattern": "^csi-ceph-ssd-[a-z0-9-]+-retain$"},
         "databaseSecrets": {
           "type": "object", "additionalProperties": false,
-          "required": ["auth", "submission", "moderation", "media", "catalog", "search"],
+          "required": ["auth", "submission", "moderation", "media", "catalog", "search", "antifraud"],
           "properties": {
             "auth": {"$ref": "#/definitions/secretName"},
             "submission": {"$ref": "#/definitions/secretName"},
             "moderation": {"$ref": "#/definitions/secretName"},
             "media": {"$ref": "#/definitions/secretName"},
             "catalog": {"$ref": "#/definitions/secretName"},
-            "search": {"$ref": "#/definitions/secretName"}
+            "search": {"$ref": "#/definitions/secretName"},
+            "antifraud": {"$ref": "#/definitions/secretName"}
           }
         },
         "valkeySecret": {"$ref": "#/definitions/secretName"},

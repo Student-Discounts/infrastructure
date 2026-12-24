@@ -1,5 +1,5 @@
 {{- $storage := .Values.data.storageClass -}}
-{{- $topics := list "submission.events.v1" "submission.workflow.v1" "submission.workflow.v1.DLT" "catalog.publication.metadata.v1" "catalog.search.events" "moderation.events.v1" "moderation.consumer.v1.DLT" "_schemas" -}}
+{{- $topics := list "submission.events.v1" "submission.workflow.v1" "submission.workflow.v1.DLT" "catalog.publication.metadata.v1" "catalog.search.events" "moderation.events.v1" "moderation.consumer.v1.DLT" "risk.events.v1" "_schemas" -}}
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaNodePool
 metadata:
@@ -76,8 +76,8 @@ spec:
         requests: {cpu: 50m, memory: 192Mi}
         limits: {cpu: 500m, memory: 384Mi}
   kafkaExporter:
-    groupRegex: '^(submission-workflow-v1|moderation-submission-v1(-command-outcomes)?|catalog-publication-v1|search-catalog-preview)$'
-    topicRegex: '^(submission\.(events|workflow)\.v1(\.DLT)?|catalog\.publication\.metadata\.v1|catalog\.search\.events|moderation\.(events\.v1|consumer\.v1\.DLT))$'
+    groupRegex: '^(submission-workflow-v1|moderation-submission-v1(-command-outcomes)?|catalog-publication-v1|search-catalog-preview|antifraud-risk-v1)$'
+    topicRegex: '^(submission\.(events|workflow)\.v1(\.DLT)?|catalog\.publication\.metadata\.v1|catalog\.search\.events|moderation\.(events\.v1|consumer\.v1\.DLT)|risk\.events\.v1)$'
     resources:
       requests: {cpu: 50m, memory: 64Mi}
       limits: {cpu: 250m, memory: 128Mi}
