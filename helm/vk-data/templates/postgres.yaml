@@ -1,4 +1,4 @@
-{{- $apps := list "auth" "submission" "moderation" "media" "catalog" "search" -}}
+{{- $apps := list "auth" "submission" "moderation" "media" "catalog" "search" "antifraud" -}}
 {{- $secrets := .Values.data.databaseSecrets -}}
 {{- if ne (len (uniq (values $secrets))) (len $apps) -}}
 {{- fail "data.databaseSecrets must name six distinct existing basic-auth Secrets" -}}
@@ -104,7 +104,7 @@ data:
                  AS calls_from_statements_with_slow_mean
         FROM pg_stat_statements
         WHERE dbid IN (SELECT oid FROM pg_database
-                       WHERE datname IN ('auth','submission','moderation','media','catalog','search'))
+                       WHERE datname IN ('auth','submission','moderation','media','catalog','search','antifraud'))
       metrics:
         - calls: {usage: COUNTER, description: 'Tracked application database statement executions'}
         - total_seconds: {usage: COUNTER, description: 'Total application database statement execution time'}

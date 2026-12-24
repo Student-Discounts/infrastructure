@@ -1,0 +1,71 @@
+{{- $prod := eq .Values.profile "prod" -}}
+{{- $secret := ternary .Values.production.antifraudSecret "sd-antifraud" $prod -}}
+{{ include "sd.service" (dict "name" "antifraud-valkey" "port" 6379 "portName" "valkey") }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: antifraud-valkey
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: antifraud-valkey
+  template:
+    metadata:
+      labels:
+        app: antifraud-valkey
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: valkey
+          image: valkey/valkey:9.2.2@sha256:1789cb9924bde095461d6d1f4543deefa5929aaff7808a86f4b8f0f275a60b91
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          ports:
+            - name: valkey
+              containerPort: 6379
+          env:
+            {{- include "sd.secretEnv" (dict "name" "VALKEY_PASSWORD" "key" "antifraud-valkey-password" "secret" $secret) | nindent 12 }}
+          command: [/bin/sh, -ec]
+          args:
+            - |
+              umask 077
+              hash=$(printf '%s' "$VALKEY_PASSWORD" | sha256sum)
+              printf 'user default on #%s ~af:* &* +@all -@dangerous +info\n' "${hash%% *}" > /run/valkey/users.acl
+              unset VALKEY_PASSWORD
+              exec valkey-server --port 6379 --dir /run/valkey --aclfile /run/valkey/users.acl \
+                --save '' --appendonly no --maxmemory 48mb --maxmemory-policy volatile-lru
+          {{- if $prod }}
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: 250m, memory: 96Mi}
+          {{- end }}
+          readinessProbe:
+            exec:
+              command: [/bin/sh, -ec, 'test "$(VALKEYCLI_AUTH="$VALKEY_PASSWORD" valkey-cli PING)" = PONG']
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: valkey
+            periodSeconds: 10
+          volumeMounts:
+            - name: runtime
+              mountPath: /run/valkey
+      volumes:
+        - name: runtime
+          emptyDir:
+            sizeLimit: 2Mi

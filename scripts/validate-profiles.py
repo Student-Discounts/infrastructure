@@ -11,7 +11,8 @@ import yaml
 
 
 root, dashboard_dir = map(Path, sys.argv[1:])
-WORKLOADS = {'auth', 'submission', 'moderation', 'media', 'catalog', 'search', 'gateway', 'web'}
+WORKLOADS = {'auth', 'submission', 'moderation', 'media', 'catalog', 'search', 'antifraud', 'gateway', 'web'}
+STORES = {'antifraud-valkey'}
 ROLLING = {'auth', 'search', 'gateway', 'web'}
 
 
@@ -100,7 +101,7 @@ assert not kind(obs_dev, 'PersistentVolumeClaim')
 
 services = kind(app_prod, 'Service')
 assert externally_exposed(app_prod + obs_prod + data) == ['web-public']
-assert set(services) == WORKLOADS | {'web-public'}, 'Development service leaked into production'
+assert set(services) == WORKLOADS | STORES | {'web-public'}, 'Development service leaked into production'
 edge = services['web-public']
 assert edge['metadata']['annotations']['loadbalancer.openstack.org/proxy-protocol'] == 'true'
 assert {(p['port'], p['targetPort']) for p in edge['spec']['ports']} == {(80, 'http'), (443, 'https')}
@@ -170,7 +171,7 @@ assert len(kind(obs_prod, 'PersistentVolumeClaim')) == 1
 assert 7 + postgres['instances'] + kafka_pool['replicas'] + 1 <= 16
 assert 7 * 24 + 3 * 24 + 3 * 24 + 20 == 332
 assert deployment(obs_prod, 'otel-collector')['replicas'] == 2
-assert len(kind(data, 'KafkaTopic')) == 8
+assert len(kind(data, 'KafkaTopic')) == 9
 for topic in kind(data, 'KafkaTopic').values():
     assert topic['spec']['partitions'] == 1 and topic['spec']['replicas'] == 3
 

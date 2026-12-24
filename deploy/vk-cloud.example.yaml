@@ -16,6 +16,7 @@ production:
   jwtSecret: sd-jwt
   tlsSecret: sd-tls
   mediaTokenSecret: sd-media-token
+  antifraudSecret: sd-antifraud
   registrySecret: sd-registry
   media:
     endpoint: https://s3.example.org
@@ -31,6 +32,7 @@ images:
   media: registry.example.org/student-discounts/media@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
   catalog: registry.example.org/student-discounts/catalog@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
   search: registry.example.org/student-discounts/search@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  antifraud: registry.example.org/student-discounts/antifraud@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
   gateway: registry.example.org/student-discounts/gateway@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
   web: registry.example.org/student-discounts/web@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 
@@ -43,6 +45,7 @@ data:
     media: sd-media-db
     catalog: sd-catalog-db
     search: sd-search-db
+    antifraud: sd-antifraud-db
   valkeySecret: sd-valkey
   backup:
     endpointURL: https://s3.example.org

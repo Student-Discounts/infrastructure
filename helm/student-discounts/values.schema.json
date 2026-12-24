@@ -7,7 +7,7 @@
     "wafMode": {"enum": ["Off", "DetectionOnly", "On"]},
     "images": {
       "type": "object",
-      "required": ["auth", "submission", "moderation", "media", "catalog", "search", "gateway", "web"],
+      "required": ["auth", "submission", "moderation", "media", "catalog", "search", "antifraud", "gateway", "web"],
       "additionalProperties": {"type": "string", "minLength": 1}
     },
     "telemetry": {
@@ -34,7 +34,7 @@
       },
       "production": {
         "type": "object",
-        "required": ["domain", "zone", "workerSelector", "providerCapacityVerified", "loadBalancerIP", "loadBalancerSourceCIDRs", "podCIDRs", "apiServerCIDRs", "geoURL", "geoCIDRs", "tlsSecret", "jwtSecret", "mediaTokenSecret", "media"],
+        "required": ["domain", "zone", "workerSelector", "providerCapacityVerified", "loadBalancerIP", "loadBalancerSourceCIDRs", "podCIDRs", "apiServerCIDRs", "geoURL", "geoCIDRs", "tlsSecret", "jwtSecret", "mediaTokenSecret", "antifraudSecret", "media"],
         "properties": {
           "zone": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]+$"},
           "workerSelector": {"type": "string", "minLength": 1},
@@ -53,6 +53,7 @@
           "tlsSecret": {"$ref": "#/definitions/k8sName"},
           "jwtSecret": {"$ref": "#/definitions/k8sName"},
           "mediaTokenSecret": {"$ref": "#/definitions/k8sName"},
+          "antifraudSecret": {"$ref": "#/definitions/k8sName"},
           "registrySecret": {"$ref": "#/definitions/k8sName"},
           "media": {
             "type": "object",
@@ -76,7 +77,7 @@
           "valkeySecret": {"$ref": "#/definitions/k8sName"},
           "databaseSecrets": {
             "type": "object",
-            "required": ["auth", "submission", "moderation", "media", "catalog", "search"],
+            "required": ["auth", "submission", "moderation", "media", "catalog", "search", "antifraud"],
             "additionalProperties": {"$ref": "#/definitions/k8sName"}
           }
         }

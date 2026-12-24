@@ -23,8 +23,8 @@
           "type": "prometheus",
           "uid": "sd-prometheus"
         },
-        "query": "label_values({service_name=~\"auth|submission|moderation|media|catalog|search\"},service_name)",
-        "definition": "label_values({service_name=~\"auth|submission|moderation|media|catalog|search\"},service_name)",
+        "query": "label_values({service_name=~\"auth|submission|moderation|media|catalog|search|antifraud\"},service_name)",
+        "definition": "label_values({service_name=~\"auth|submission|moderation|media|catalog|search|antifraud\"},service_name)",
         "refresh": 1,
         "includeAll": true,
         "allValue": "auth|submission|moderation|media|catalog|search",

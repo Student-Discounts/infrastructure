@@ -99,13 +99,14 @@ keys() {
 keys "$app" "$(get '.production.jwtSecret')" private.pem public.pem
 keys "$app" "$(get '.production.tlsSecret')" tls.crt tls.key
 keys "$app" "$(get '.production.mediaTokenSecret')" media-token
+keys "$app" "$(get '.production.antifraudSecret')" antifraud-token-secret antifraud-ip-hash-salt antifraud-valkey-password
 keys "$app" "$(get '.production.media.secretName')" access-key-id secret-access-key
 keys "$app" "$(get '.data.valkeySecret')" password
 keys "$app" "$(get '.data.backup.credentialsSecret')" ACCESS_KEY_ID ACCESS_SECRET_KEY REGION
 if [[ $(yq -r '.production.registrySecret // ""' "$values") != '' ]]; then
     keys "$app" "$(get '.production.registrySecret')" .dockerconfigjson
 fi
-for service in auth submission moderation media catalog search; do
+for service in auth submission moderation media catalog search antifraud; do
     secret=$(get ".data.databaseSecrets.$service")
     keys "$app" "$secret" username password
     "${kube[@]}" -n "$app" get secret "$secret" -o json | jq -e --arg user "$service" '

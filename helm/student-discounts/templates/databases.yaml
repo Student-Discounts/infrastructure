@@ -8,7 +8,7 @@ exec:
 
 {{- if eq .Values.profile "dev" -}}
 
-{{- range $app := list "auth" "submission" "moderation" "media" "catalog" "search" }}
+{{- range $app := list "auth" "submission" "moderation" "media" "catalog" "search" "antifraud" }}
 {{- $name := printf "%s-db" $app }}
 ---
 {{ include "sd.service" (dict "name" $name "port" 5432 "portName" "postgres") }}
@@ -43,7 +43,7 @@ spec:
               value: {{ $app }}
             - name: POSTGRES_USER
               value: {{ $app }}
-            {{- include "sd.secretEnv" (dict "name" "POSTGRES_PASSWORD" "key" (printf "%s-db-password" $app)) | nindent 12 }}
+            {{- include "sd.secretEnv" (dict "name" "POSTGRES_PASSWORD" "key" (printf "%s-db-password" $app) "secret" (ternary "sd-antifraud" "" (eq $app "antifraud"))) | nindent 12 }}
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data

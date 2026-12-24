@@ -50,6 +50,16 @@
     "SERVER_PORT" "8085"
     "SEARCH_KAFKA_BOOTSTRAP_SERVERS" $broker
     "SEARCH_SCHEMA_REGISTRY_URL" $registry))
+  (dict "name" "antifraud" "port" 8086 "path" $readiness "dbPrefix" "ANTIFRAUD" "memory" (dict "request" "256Mi" "limit" "384Mi" "heap" "-Xms32m -Xmx192m -XX:+UseSerialGC") "env" (dict
+    "ANTIFRAUD_KAFKA_BOOTSTRAP_SERVERS" $broker
+    "ANTIFRAUD_AUTH_ISSUER" $issuer
+    "ANTIFRAUD_AUTH_JWK_SET_URI" $jwks
+    "ANTIFRAUD_VALKEY_HOST" "antifraud-valkey"
+    "ANTIFRAUD_CATALOG_BASE_URL" "http://catalog:8084"
+    "ANTIFRAUD_LOCAL_TOPICS_ENABLED" "true") "secrets" (dict
+    "ANTIFRAUD_TOKEN_SECRET" "antifraud-token-secret"
+    "ANTIFRAUD_IP_HASH_SALT" "antifraud-ip-hash-salt"
+    "ANTIFRAUD_VALKEY_PASSWORD" "antifraud-valkey-password"))
 -}}
 {{- range $app := $apps }}
 {{- $replicas := int (default 1 (get $root.Values.replicas $app.name)) -}}
@@ -59,6 +69,11 @@
 {{- $urlEnv := ternary "SPRING_DATASOURCE_URL" (printf "%s_DB_URL" $app.dbPrefix) (eq $app.name "search") -}}
 {{- $appSecrets := default (dict) $app.secrets -}}
 {{- $appSecretName := ternary $settings.mediaTokenSecret "sd-first-secrets" $prod -}}
+{{- if eq $app.name "antifraud" -}}
+  {{- $appSecretName = ternary $settings.antifraudSecret "sd-antifraud" $prod -}}
+  {{- $dbSecret = "sd-antifraud" -}}
+{{- end -}}
+{{- $memory := default (dict "request" "512Mi" "limit" "768Mi" "heap" "-Xms64m -Xmx384m") $app.memory -}}
 {{- if $prod -}}
   {{- $dbSecret = get $root.Values.data.databaseSecrets $app.name -}}
   {{- $dbURL = printf "jdbc:postgresql://sd-postgres-rw.sd-prod.svc:5432/%s?sslmode=verify-full&sslrootcert=/run/sd-postgres/ca.crt" $app.name -}}
@@ -75,6 +90,8 @@
     {{- $_ := unset $appSecrets "SD_MEDIA_S3_SECRET_KEY" -}}
   {{- else if eq $app.name "moderation" -}}
     {{- $_ := set $app.env "SD_MODERATION_LOCAL_TOPICS_ENABLED" "false" -}}
+  {{- else if eq $app.name "antifraud" -}}
+    {{- $_ := set $app.env "ANTIFRAUD_LOCAL_TOPICS_ENABLED" "false" -}}
   {{- else if and (eq $app.name "catalog") (hasKey $settings "searchPublisherEnabled") -}}
     {{- $_ := set $app.env "CATALOG_SEARCH_DELIVERY_ENABLED" ($settings.searchPublisherEnabled | toString) -}}
   {{- else if eq $app.name "auth" -}}
@@ -136,15 +153,15 @@ spec:
           imagePullPolicy: {{ ternary "IfNotPresent" "Never" $prod }}
           {{- if $prod }}
           resources:
-            requests: {cpu: 200m, memory: 512Mi}
-            limits: {cpu: "1", memory: 768Mi}
+            requests: {cpu: 200m, memory: {{ $memory.request }}}
+            limits: {cpu: "1", memory: {{ $memory.limit }}}
           {{- end }}
           ports:
             - name: http
               containerPort: {{ $app.port }}
           env:
             - name: JAVA_TOOL_OPTIONS
-              value: {{ ternary "-Xms64m -Xmx384m -XX:ActiveProcessorCount=2" "-Xms32m -Xmx256m -XX:ActiveProcessorCount=2" $prod }}{{ if $root.Values.telemetry.enabled }} -javaagent:/opt/otel/opentelemetry-javaagent.jar{{ end }}
+              value: {{ ternary (printf "%s -XX:ActiveProcessorCount=2" $memory.heap) "-Xms32m -Xmx256m -XX:ActiveProcessorCount=2" $prod }}{{ if $root.Values.telemetry.enabled }} -javaagent:/opt/otel/opentelemetry-javaagent.jar{{ end }}
             {{- if $root.Values.telemetry.enabled }}
             {{- include "sd.javaTelemetry" (dict "name" $app.name "profile" $root.Values.profile "telemetry" $root.Values.telemetry) | nindent 12 }}
             {{- end }}

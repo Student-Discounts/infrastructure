@@ -36,7 +36,7 @@ spec:
             matchLabels: {kubernetes.io/metadata.name: {{ $appNamespace }}}
           podSelector:
             matchExpressions:
-              - {key: app, operator: In, values: [auth, submission, moderation, media, catalog, search, gateway]}
+              - {key: app, operator: In, values: [auth, submission, moderation, media, catalog, search, antifraud, gateway]}
       ports: [{port: 4318, protocol: TCP}]
     - from:
         - namespaceSelector:

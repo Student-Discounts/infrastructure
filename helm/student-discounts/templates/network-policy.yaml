@@ -69,8 +69,8 @@ spec:
     - to:
         - podSelector:
             matchExpressions:
-              - {key: app, operator: In, values: [auth, submission, moderation, media, catalog, search]}
-      ports: [{port: 8080}, {port: 8081}, {port: 8082}, {port: 8083}, {port: 8084}, {port: 8085}]
+              - {key: app, operator: In, values: [auth, submission, moderation, media, catalog, search, antifraud]}
+      ports: [{port: 8080}, {port: 8081}, {port: 8082}, {port: 8083}, {port: 8084}, {port: 8085}, {port: 8086}]
     - to: [{podSelector: {matchLabels: {app: sd-rate-limit}}}]
       ports: [{port: 6379}]
     - to:
@@ -78,12 +78,13 @@ spec:
           podSelector: {matchLabels: {app: otel-collector}}
       ports: [{port: 4318}]
 {{- $services := list
-    (dict "name" "auth" "port" 8080 "from" (list "submission" "moderation" "media") "external" $production.studentStatusCIDRs)
+    (dict "name" "auth" "port" 8080 "from" (list "submission" "moderation" "media" "antifraud") "external" $production.studentStatusCIDRs)
     (dict "name" "submission" "port" 8081 "sendsTo" (dict "auth" 8080 "media" 8083 "catalog" 8084) "external" (concat $production.geoCIDRs (default (list) $production.organizationsCIDRs)))
     (dict "name" "moderation" "port" 8082 "sendsTo" (dict "auth" 8080))
     (dict "name" "media" "port" 8083 "from" (list "submission") "sendsTo" (dict "auth" 8080) "external" $production.media.cidrs)
-    (dict "name" "catalog" "port" 8084 "from" (list "submission") "sendsTo" (dict "schema-registry" 8081))
-    (dict "name" "search" "port" 8085 "sendsTo" (dict "schema-registry" 8081)) }}
+    (dict "name" "catalog" "port" 8084 "from" (list "submission" "antifraud") "sendsTo" (dict "schema-registry" 8081))
+    (dict "name" "search" "port" 8085 "sendsTo" (dict "schema-registry" 8081))
+    (dict "name" "antifraud" "port" 8086 "sendsTo" (dict "auth" 8080 "catalog" 8084 "antifraud-valkey" 6379)) }}
 {{- range $services }}
 ---
 apiVersion: networking.k8s.io/v1
@@ -123,4 +124,14 @@ spec:
       ports: [{port: 443}]
     {{- end }}
 {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: antifraud-valkey-traffic}
+spec:
+  podSelector: {matchLabels: {app: antifraud-valkey}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app: antifraud}}}]
+      ports: [{port: 6379}]
 {{- end }}
